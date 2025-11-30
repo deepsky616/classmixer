@@ -257,6 +257,10 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
   // --- Post-step: strictly enforce headcount reduction for classes with special ed ---
   const rebalanceSpecialEdLoads = () => {
       const getGivenName = (name: string) => (name.length > 1 ? name.substring(1) : name);
+      const isRemark = (s: Student) =>
+        !EXCLUDED_CATEGORIES.includes(s.category) &&
+        s.category !== StudentCategory.Normal &&
+        s.category !== StudentCategory.Twin; // remark count excludes twin
 
       const summarize = () => {
           const summary: Record<string, {
@@ -265,9 +269,10 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
               activeIds: string[];
               activeNonSpecialIds: string[];
               givenNames: Set<string>;
+              remarkCount: number;
           }> = {};
           classIds.forEach(id => {
-              summary[id] = { activeCount: 0, specialEdCount: 0, activeIds: [], activeNonSpecialIds: [], givenNames: new Set() };
+              summary[id] = { activeCount: 0, specialEdCount: 0, activeIds: [], activeNonSpecialIds: [], givenNames: new Set(), remarkCount: 0 };
           });
 
           workingStudents.forEach(s => {
@@ -279,6 +284,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
                   bucket.givenNames.add(getGivenName(s.name));
                   if (s.category !== StudentCategory.SpecialEd) bucket.activeNonSpecialIds.push(s.id);
                   if (s.category === StudentCategory.SpecialEd) bucket.specialEdCount += 1;
+                  if (isRemark(s)) bucket.remarkCount += 1;
               } else {
                   bucket.givenNames.add(getGivenName(s.name));
               }
@@ -310,7 +316,12 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
 
           const destinationPool = classIds
             .filter(id => current[id].specialEdCount === 0)
-            .sort((a, b) => current[a].activeCount - current[b].activeCount);
+            .sort((a, b) => {
+                if (current[a].remarkCount !== current[b].remarkCount) {
+                    return current[a].remarkCount - current[b].remarkCount; // fewer remark students 우선
+                }
+                return current[a].activeCount - current[b].activeCount;
+            });
 
           for (const sid of specialClasses) {
               const info = current[sid];
@@ -333,7 +344,12 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
               if (!targetDest) {
                   const fallbackOrder = classIds
                     .filter(id => id !== sid)
-                    .sort((a, b) => current[a].activeCount - current[b].activeCount);
+                    .sort((a, b) => {
+                        if (current[a].remarkCount !== current[b].remarkCount) {
+                            return current[a].remarkCount - current[b].remarkCount;
+                        }
+                        return current[a].activeCount - current[b].activeCount;
+                    });
                   for (const destId of fallbackOrder) {
                       if (!hasNameCollisionInClass(destId, student.name, current)) {
                           targetDest = destId;
@@ -658,6 +674,7 @@ CRITICAL BALANCING REQUIREMENTS (in strict order of priority):
    - No class should have a disproportionate number of students requiring extra support
    - Special education students ("도움반") MUST be spread as evenly as possible across different classes (round-robin). Avoid putting more than one in the same class unless unavoidable.
    - All remark students (any 비고 except 전출/유예/면제/유급/쌍둥이) must be evenly distributed across classes as a hard constraint.
+   - If perfect headcount parity is impossible, you may place extra students into the class that currently has the FEWEST remark students (same exclusion list) while still respecting name/twin rules.
 
 5. **Special Education Load Reduction (FINAL ADJUSTMENT - FIFTH PRIORITY)**:
    - Each special education student (category: "도움반") should reduce the headcount of their class by ${specialEdReduction} students
