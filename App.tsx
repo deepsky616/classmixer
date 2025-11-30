@@ -740,8 +740,8 @@ const App: React.FC = () => {
                                 <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">1</div>
                                 <div className="flex-1">
                                     <h5 className="font-semibold text-slate-800 mb-1">학생 데이터 준비</h5>
-                                    <p className="text-xs text-slate-600 mb-2"><strong>'CSV 업로드'</strong> 버튼으로 학생 명단을 불러오거나, <strong>'예시 데이터 생성'</strong>으로 테스트해보세요.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 CSV 양식이 필요하면 하단의 '양식 받기'를 클릭하세요!</p>
+                                    <p className="text-xs text-slate-600 mb-2"><strong>'CSV 업로드'</strong>로 실제 명단을 불러오거나, <strong>'예시 데이터 생성'</strong>으로 테스트하세요.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 CSV 양식이 필요하면 우측 상단 또는 하단의 '양식 받기'를 눌러 다운로드하세요.</p>
                                 </div>
                             </div>
                         </div>
@@ -751,9 +751,9 @@ const App: React.FC = () => {
                             <div className="flex items-start gap-3">
                                 <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">2</div>
                                 <div className="flex-1">
-                                    <h5 className="font-semibold text-slate-800 mb-1">Gemini API 설정 (선택)</h5>
-                                    <p className="text-xs text-slate-600 mb-2">우측 상단 <strong>'API 설정'</strong> 버튼으로 Gemini API 키를 입력하면 AI 기반 분반이 가능합니다.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 API 없이도 로컬 알고리즘으로 분반이 가능해요!</p>
+                                    <h5 className="font-semibold text-slate-800 mb-1">설정</h5>
+                                    <p className="text-xs text-slate-600 mb-2">우측 상단에서 <strong>'진급 반 수'</strong>, <strong>'도움반 감축'</strong>을 설정하고 필요하면 <strong>'API 설정'</strong>으로 Gemini 키를 입력하세요.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 감축값만큼 도움반이 있는 반의 총원이 줄어들어 다른 반으로 이동됩니다.</p>
                                 </div>
                             </div>
                         </div>
@@ -763,9 +763,9 @@ const App: React.FC = () => {
                             <div className="flex items-start gap-3">
                                 <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">3</div>
                                 <div className="flex-1">
-                                    <h5 className="font-semibold text-slate-800 mb-1">분반 설정 조정</h5>
-                                    <p className="text-xs text-slate-600 mb-2"><strong>'진급 반 수'</strong>와 <strong>'도움반 감축'</strong> 값을 조정하세요. 동명이인 강조 체크박스도 활용하세요.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 도움반 감축: 도움반 학생 1명당 차감할 일반 학생 수</p>
+                                    <h5 className="font-semibold text-slate-800 mb-1">자동 분반 실행</h5>
+                                    <p className="text-xs text-slate-600 mb-2"><strong>'자동 분반 실행'</strong>을 누르면 이전 반 분산, 성별/학력, 도움반 감축, 동명이인을 고려해 배정합니다.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 도움반은 최대한 다른 반으로 나눠서 총원도 감축합니다.</p>
                                 </div>
                             </div>
                         </div>
@@ -775,9 +775,9 @@ const App: React.FC = () => {
                             <div className="flex items-start gap-3">
                                 <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">4</div>
                                 <div className="flex-1">
-                                    <h5 className="font-semibold text-slate-800 mb-1">자동 분반 실행</h5>
-                                    <p className="text-xs text-slate-600 mb-2"><strong>'자동 분반 실행'</strong> 버튼을 누르면 이전 반 분산, 성별, 학력, 비고를 고려하여 최적으로 분반합니다.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 동명이인은 자동으로 다른 반에 배정됩니다!</p>
+                                    <h5 className="font-semibold text-slate-800 mb-1">분석 확인</h5>
+                                    <p className="text-xs text-slate-600 mb-2"><strong>'분석 보기'</strong> 버튼으로 유효총원/도움반/성비/비고/동명이인을 그래프와 리스트로 확인하세요.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 필요하면 그래프 아래 추천사항을 참고해 수동 이동하세요.</p>
                                 </div>
                             </div>
                         </div>
@@ -788,8 +788,8 @@ const App: React.FC = () => {
                                 <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">5</div>
                                 <div className="flex-1">
                                     <h5 className="font-semibold text-slate-800 mb-1">수동 조정</h5>
-                                    <p className="text-xs text-slate-600 mb-2">학생 카드를 드래그하여 반을 이동하거나, <strong>'초기화'</strong> 버튼으로 다시 시작할 수 있습니다.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 각 반 상단에서 학생 수, 성별, 등급 통계를 확인하세요!</p>
+                                    <p className="text-xs text-slate-600 mb-2">학생 카드를 드래그해 반을 옮기며, 동명이인 강조를 참고하세요.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 반 상단과 분석 패널의 수치를 보며 균형을 맞출 수 있습니다.</p>
                                 </div>
                             </div>
                         </div>
@@ -800,8 +800,8 @@ const App: React.FC = () => {
                                 <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">6</div>
                                 <div className="flex-1">
                                     <h5 className="font-semibold text-slate-800 mb-1">결과 다운로드</h5>
-                                    <p className="text-xs text-slate-600 mb-2">분반이 완료되면 <strong>'결과 다운로드'</strong> 버튼으로 CSV 파일을 저장하세요.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 다운로드한 파일은 엑셀이나 스프레드시트에서 열 수 있어요!</p>
+                                    <p className="text-xs text-slate-600 mb-2">분반이 만족스러우면 <strong>'결과 다운로드'</strong>로 진급 학년/반/번호 CSV를 저장합니다.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 분석 후 문제 없을 때 다운로드하면 최종 결과를 바로 공유할 수 있습니다.</p>
                                 </div>
                             </div>
                         </div>
