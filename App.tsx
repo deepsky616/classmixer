@@ -23,9 +23,11 @@ const App: React.FC = () => {
   const [apiTestResult, setApiTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [isAutoAssigning, setIsAutoAssigning] = useState<boolean>(false);
   const [assignProgress, setAssignProgress] = useState<{ step: string; progress: number } | null>(null);
-  const [showAnalysis, setShowAnalysis] = useState<boolean>(true);
+  const [showAnalysis, setShowAnalysis] = useState<boolean>(false);
+  const [showInstructions, setShowInstructions] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const analysisRef = useRef<HTMLDivElement | null>(null);
+  const instructionsRef = useRef<HTMLDivElement | null>(null);
 
   // Load API key from localStorage on mount
   useEffect(() => {
@@ -414,7 +416,7 @@ const App: React.FC = () => {
     });
 
     if (recommendations.length === 0) {
-      recommendations.push('큰 불균형이 없습니다. 동명이인과 도움반 총원만 최종 확인하세요.');
+      recommendations.push('큰 불균형이 없습니다. 동명이인과 도움반 총학생수만 최종 확인하세요.');
     }
 
     return {
@@ -433,6 +435,15 @@ const App: React.FC = () => {
     if (!next) return;
     setTimeout(() => {
       analysisRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 0);
+  };
+
+  const handleToggleInstructions = () => {
+    const next = !showInstructions;
+    setShowInstructions(next);
+    if (!next) return;
+    setTimeout(() => {
+      instructionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 0);
   };
 
@@ -545,7 +556,7 @@ const App: React.FC = () => {
                      <div className="text-sm text-slate-500 mr-4 font-medium hidden sm:block">
                         총 학생: <span className="text-slate-900">{students.length}명</span>
                      </div>
-                     <button
+                    <button
                         onClick={handleAutoAssign}
                         disabled={isAutoAssigning}
                         className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-md ${
@@ -558,10 +569,18 @@ const App: React.FC = () => {
                         {isAutoAssigning ? '분반 중...' : '자동 분반 실행'}
                     </button>
                     <button
-                       onClick={downloadResult}
-                       className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm font-medium transition-colors shadow-md"
+                        onClick={downloadResult}
+                        className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm font-medium transition-colors shadow-md"
                     >
                         <Download size={16} /> 결과 다운로드
+                    </button>
+                    <button
+                        onClick={handleToggleInstructions}
+                        className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 text-sm font-medium transition-colors"
+                        title="사용 방법 안내를 열거나 숨깁니다"
+                    >
+                        <Info size={16} />
+                        {showInstructions ? '사용법 숨기기' : '사용법 보기'}
                     </button>
                     <button
                         onClick={handleToggleAnalysis}
@@ -620,10 +639,10 @@ const App: React.FC = () => {
                     <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between mb-3">
                         <div>
                             <h3 className="text-base font-bold text-slate-800">분반 분석</h3>
-                            <p className="text-sm text-slate-500">도움반 감축 {specialEdReduction}명 기준 유효 총원과 동명이인 현황을 확인하세요.</p>
+                            <p className="text-sm text-slate-500">도움반 감축 {specialEdReduction}명 기준 유효 총학생수와 동명이인 현황을 확인하세요.</p>
                         </div>
                         <div className="text-sm text-slate-600">
-                            평균 유효총원 <span className="font-semibold text-slate-800">{assignmentAnalysis.avgEffectiveLoad}</span>명
+                            평균 유효총학생수 <span className="font-semibold text-slate-800">{assignmentAnalysis.avgEffectiveLoad}</span>명
                             <span className="text-slate-400 mx-1">·</span>
                             편차 <span className="font-semibold text-slate-800">{assignmentAnalysis.loadSpread}</span>명
                         </div>
@@ -637,7 +656,7 @@ const App: React.FC = () => {
                                     <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명</span>
                                 </div>
                                 <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
-                                    <span>실총원 {cls.activeCount}명</span>
+                                    <span>실총학생수 {cls.activeCount}명</span>
                                     <span className="text-rose-600 font-medium">도움 {cls.specialEdCount}명</span>
                                     <span className="text-blue-600">남 {cls.male}</span>
                                     <span className="text-pink-600">여 {cls.female}</span>
@@ -658,7 +677,7 @@ const App: React.FC = () => {
                             <Info size={16} className="text-indigo-500" />
                             <h4 className="font-semibold text-slate-800 text-sm">그래프 요약</h4>
                         </div>
-                        <span className="text-[11px] text-slate-500">막대 길이: 유효총원 기준</span>
+                        <span className="text-[11px] text-slate-500">막대 길이: 유효 총학생수 기준</span>
                     </div>
                     <div className="space-y-2">
                         {assignmentAnalysis.perClass
@@ -670,7 +689,7 @@ const App: React.FC = () => {
                               <div key={cls.id} className="space-y-1">
                                 <div className="flex items-center justify-between text-xs text-slate-600">
                                   <span className="font-medium text-slate-800">{cls.name}</span>
-                                  <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명 / 실총원 {cls.activeCount}명</span>
+                                  <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명 / 실총학생수 {cls.activeCount}명</span>
                                 </div>
                                 <div className="h-3 bg-slate-100 rounded-full overflow-hidden">
                                   <div
@@ -715,8 +734,22 @@ const App: React.FC = () => {
             </div>
         )}
 
-        {students.length === 0 && (
-            <div className="max-w-4xl mx-auto mt-12 space-y-8">
+        {students.length === 0 && !showInstructions && (
+            <div className="max-w-3xl mx-auto mt-12 text-center space-y-4">
+                <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto text-indigo-400">
+                    <Upload size={36} />
+                </div>
+                <div>
+                    <h3 className="text-2xl font-bold text-slate-800 mb-2">분반 데이터를 불러와주세요</h3>
+                    <p className="text-slate-500 max-w-md mx-auto">
+                        CSV 업로드나 예시 데이터 생성 후, 상단의 <strong>사용법 보기</strong> 버튼을 눌러 단계별 안내를 확인하세요.
+                    </p>
+                </div>
+            </div>
+        )}
+
+        {students.length === 0 && showInstructions && (
+            <div ref={instructionsRef} className="max-w-4xl mx-auto mt-12 space-y-8">
                 <div className="text-center space-y-4">
                     <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto text-indigo-400">
                         <Upload size={36} />
@@ -756,7 +789,7 @@ const App: React.FC = () => {
                                     <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">
                                       💡 <a className="text-indigo-600 underline" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> → “API Keys”에서 키를 발급해 붙여넣으면 AI 분반을 사용할 수 있습니다.
                                     </p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 감축값만큼 도움반이 있는 반의 총원이 줄어들어 다른 반으로 이동됩니다.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 감축값만큼 도움반이 있는 반의 총학생수가 줄어들어 다른 반으로 이동됩니다.</p>
                                 </div>
                             </div>
                         </div>
@@ -768,7 +801,7 @@ const App: React.FC = () => {
                                 <div className="flex-1">
                                     <h5 className="font-semibold text-slate-800 mb-1">자동 분반 실행</h5>
                                     <p className="text-xs text-slate-600 mb-2"><strong>'자동 분반 실행'</strong>을 누르면 이전 반 분산, 성별/학력, 도움반 감축, 동명이인을 고려해 배정합니다.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 도움반은 최대한 다른 반으로 나눠서 총원도 감축합니다.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 도움반은 최대한 다른 반으로 나눠서 총학생수도 감축합니다.</p>
                                 </div>
                             </div>
                         </div>
@@ -779,7 +812,7 @@ const App: React.FC = () => {
                                 <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">4</div>
                                 <div className="flex-1">
                                     <h5 className="font-semibold text-slate-800 mb-1">분석 확인</h5>
-                                    <p className="text-xs text-slate-600 mb-2"><strong>'분석 보기'</strong> 버튼으로 유효총원/도움반/성비/비고/동명이인을 그래프와 리스트로 확인하세요.</p>
+                                    <p className="text-xs text-slate-600 mb-2"><strong>'분석 보기'</strong> 버튼으로 유효 총학생수/도움반/성비/비고/동명이인을 그래프와 리스트로 확인하세요.</p>
                                     <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 필요하면 그래프 아래 추천사항을 참고해 수동 이동하세요.</p>
                                 </div>
                             </div>

@@ -79,7 +79,7 @@ export const ClassStatsPanel: React.FC<Props> = ({ students }) => {
       <div className="grid grid-cols-3 gap-1.5 text-center">
         <div className="bg-white p-1 rounded border border-gray-200 shadow-sm flex flex-col justify-center">
             <div className="text-[10px] text-gray-500 flex items-center justify-center gap-1">
-                <Users size={10} /> 총원
+                <Users size={10} /> 총학생수
             </div>
             <div className="font-bold text-gray-800 text-sm">
                 {stats.total}
