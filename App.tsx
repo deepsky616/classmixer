@@ -19,6 +19,8 @@ const App: React.FC = () => {
   const [geminiModel, setGeminiModel] = useState<'gemini-2.0-flash-exp' | 'gemini-2.5-flash'>('gemini-2.0-flash-exp');
   const [showApiKeyModal, setShowApiKeyModal] = useState<boolean>(false);
   const [tempApiKey, setTempApiKey] = useState<string>('');
+  const [isTestingApi, setIsTestingApi] = useState<boolean>(false);
+  const [apiTestResult, setApiTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Load API key from localStorage on mount
@@ -191,17 +193,63 @@ const App: React.FC = () => {
     }
   };
 
-  const handleSaveApiKey = () => {
-    localStorage.setItem('gemini_api_key', tempApiKey);
-    setGeminiApiKey(tempApiKey);
-    setShowApiKeyModal(false);
-    setTempApiKey('');
+  const handleTestAndSaveApiKey = async () => {
+    if (!tempApiKey.trim()) {
+      setApiTestResult({ success: false, message: 'API 키를 입력해주세요.' });
+      return;
+    }
+
+    setIsTestingApi(true);
+    setApiTestResult(null);
+
+    try {
+      // Test API with a simple request
+      const { GoogleGenerativeAI } = await import('@google/generative-ai');
+      const genAI = new GoogleGenerativeAI(tempApiKey);
+      const model = genAI.getGenerativeModel({ model: geminiModel });
+
+      const testPrompt = "Say 'Hello' in one word.";
+      const result = await model.generateContent(testPrompt);
+      const response = await result.response;
+
+      if (response.text()) {
+        // Success - save the key
+        localStorage.setItem('gemini_api_key', tempApiKey);
+        localStorage.setItem('gemini_model', geminiModel);
+        setGeminiApiKey(tempApiKey);
+        setApiTestResult({ success: true, message: 'API 키가 정상적으로 작동합니다!' });
+
+        // Close modal after 1.5 seconds
+        setTimeout(() => {
+          setShowApiKeyModal(false);
+          setTempApiKey('');
+          setApiTestResult(null);
+        }, 1500);
+      } else {
+        throw new Error('API 응답이 올바르지 않습니다.');
+      }
+    } catch (error: any) {
+      console.error('API Test Error:', error);
+      let errorMessage = 'API 키가 유효하지 않습니다.';
+
+      if (error?.message?.includes('API_KEY_INVALID')) {
+        errorMessage = 'API 키가 올바르지 않습니다. 다시 확인해주세요.';
+      } else if (error?.message?.includes('quota')) {
+        errorMessage = 'API 할당량이 초과되었습니다.';
+      } else if (error?.message?.includes('network')) {
+        errorMessage = '네트워크 오류가 발생했습니다.';
+      }
+
+      setApiTestResult({ success: false, message: errorMessage });
+    } finally {
+      setIsTestingApi(false);
+    }
   };
 
   const handleModelChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const model = e.target.value as 'gemini-2.0-flash-exp' | 'gemini-2.5-flash';
     setGeminiModel(model);
-    localStorage.setItem('gemini_model', model);
+    // Model will be saved together with API key during testing
   };
 
   const activeStudent = activeId ? students.find(s => s.id === activeId) : null;
@@ -242,6 +290,7 @@ const App: React.FC = () => {
               onClick={() => {
                 setTempApiKey(geminiApiKey);
                 setShowApiKeyModal(true);
+                setApiTestResult(null);
               }}
               className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border transition-colors ${
                 geminiApiKey
@@ -537,20 +586,48 @@ const App: React.FC = () => {
                   분반 알고리즘에 사용할 Gemini 모델을 선택하세요.
                 </p>
               </div>
+
+              {/* API Test Result */}
+              {apiTestResult && (
+                <div className={`p-3 rounded-lg text-sm ${
+                  apiTestResult.success
+                    ? 'bg-green-50 border border-green-200 text-green-800'
+                    : 'bg-red-50 border border-red-200 text-red-800'
+                }`}>
+                  <div className="flex items-center gap-2">
+                    {apiTestResult.success ? (
+                      <span className="text-green-600 font-bold">✓</span>
+                    ) : (
+                      <span className="text-red-600 font-bold">✗</span>
+                    )}
+                    <span className="font-medium">{apiTestResult.message}</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex gap-2 pt-2">
               <button
-                onClick={() => setShowApiKeyModal(false)}
+                onClick={() => {
+                  setShowApiKeyModal(false);
+                  setTempApiKey('');
+                  setApiTestResult(null);
+                }}
                 className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition-colors text-sm font-medium"
+                disabled={isTestingApi}
               >
                 취소
               </button>
               <button
-                onClick={handleSaveApiKey}
-                className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors text-sm font-medium"
+                onClick={handleTestAndSaveApiKey}
+                disabled={isTestingApi || !tempApiKey.trim()}
+                className={`flex-1 px-4 py-2 rounded-lg transition-colors text-sm font-medium ${
+                  isTestingApi || !tempApiKey.trim()
+                    ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
+                    : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                }`}
               >
-                저장
+                {isTestingApi ? '테스트 중...' : '테스트 후 저장'}
               </button>
             </div>
           </div>
