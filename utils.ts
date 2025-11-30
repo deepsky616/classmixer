@@ -84,6 +84,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
       genderCount: { M: number; F: number }; // Track gender distribution
       levelCount: { A: number; B: number; C: number }; // Track academic level distribution
       hasSpecialEd: boolean; // Whether this class has special ed students
+      specialEdCount: number; // Count of special ed students
   }
 
   const classState: Record<string, ClassTracker> = classIds.reduce((acc, id) => {
@@ -95,7 +96,8 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
         assignedGivenNames: new Set(),
         genderCount: { M: 0, F: 0 },
         levelCount: { A: 0, B: 0, C: 0 },
-        hasSpecialEd: false
+        hasSpecialEd: false,
+        specialEdCount: 0
     };
     return acc;
   }, {} as Record<string, ClassTracker>);
@@ -120,6 +122,8 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
       return classState[classId].assignedGivenNames.has(givenName);
   };
 
+  const getSpecialEdCount = (classId: string) => classState[classId].specialEdCount;
+
   const assignToClass = (student: any, classId: string, isSpecialRemark: boolean) => {
       student.assignedClassId = classId;
 
@@ -137,6 +141,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
       // Track special ed status
       if (student.category === StudentCategory.SpecialEd) {
           classState[classId].hasSpecialEd = true;
+          classState[classId].specialEdCount += 1;
       }
 
       // We DO count them for Origin Balance
@@ -236,7 +241,15 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
   // --- Step 1: Assign Special Ed (Help Class) ---
   const specialEdStudents = workingStudents.filter(s => s.category === StudentCategory.SpecialEd);
   specialEdStudents.forEach((student) => {
-      const targetId = selectBestClass(student, classIds);
+      // Evenly spread 도움반 학생들: 먼저 specialEdCount가 가장 낮은 반만 후보로 선택
+      let minSpecial = Infinity;
+      classIds.forEach(id => {
+          const count = getSpecialEdCount(id);
+          if (count < minSpecial) minSpecial = count;
+      });
+      const candidates = classIds.filter(id => getSpecialEdCount(id) === minSpecial);
+
+      const targetId = selectBestClass(student, candidates);
       assignToClass(student, targetId, true);
       classState[targetId].penalty += specialEdPenalty; 
   });
@@ -480,6 +493,7 @@ CRITICAL BALANCING REQUIREMENTS (in strict order of priority):
    - Distribute these categories evenly: "학습부진", "가정환경", "급우관계", "적응문제"
    - Exclude from this count: "전출", "유예", "면제", "유급", "쌍둥이"
    - No class should have a disproportionate number of students requiring extra support
+   - Special education students ("도움반") MUST be spread as evenly as possible across different classes (round-robin). Avoid putting more than one in the same class unless unavoidable.
 
 5. **Special Education Load Reduction (FINAL ADJUSTMENT - FIFTH PRIORITY)**:
    - Each special education student (category: "도움반") should reduce the headcount of their class by ${specialEdReduction} students

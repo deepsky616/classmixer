@@ -327,6 +327,28 @@ const App: React.FC = () => {
     if (students.length === 0 || classrooms.length === 0) return null;
 
     const specialEdPenalty = Math.max(0, specialEdReduction);
+    const remarkLabels: Record<StudentCategory, string> = {
+      [StudentCategory.Normal]: '일반',
+      [StudentCategory.Twin]: '쌍둥이',
+      [StudentCategory.LearningDiff]: '학습부진',
+      [StudentCategory.SpecialEd]: '도움반',
+      [StudentCategory.TransferOut]: '전출',
+      [StudentCategory.Deferral]: '유예',
+      [StudentCategory.Exemption]: '면제',
+      [StudentCategory.Retention]: '유급',
+      [StudentCategory.FamilyEnv]: '가정환경',
+      [StudentCategory.PeerRel]: '급우관계',
+      [StudentCategory.Adaptability]: '환경적응',
+    };
+
+    const remarkTargets = [
+      StudentCategory.LearningDiff,
+      StudentCategory.FamilyEnv,
+      StudentCategory.PeerRel,
+      StudentCategory.Adaptability,
+      StudentCategory.Twin,
+    ];
+
     const perClass = classrooms.map((cls) => {
       const classStudents = students.filter((s) => s.assignedClassId === cls.id);
       const active = classStudents.filter((s) => !EXCLUDED_CATEGORIES.includes(s.category));
@@ -345,6 +367,14 @@ const App: React.FC = () => {
       const male = active.filter((s) => s.gender === 'M').length;
       const female = active.length - male;
 
+      const remarkCounts = remarkTargets
+        .map((cat) => ({
+          cat,
+          label: remarkLabels[cat],
+          count: active.filter((s) => s.category === cat).length,
+        }))
+        .filter((r) => r.count > 0);
+
       return {
         id: cls.id,
         name: cls.name,
@@ -354,6 +384,7 @@ const App: React.FC = () => {
         male,
         female,
         duplicateNames,
+        remarkCounts,
       };
     });
 
@@ -652,6 +683,18 @@ const App: React.FC = () => {
                                   <span className="text-blue-600">남 {cls.male}</span>
                                   <span className="text-pink-600">여 {cls.female}</span>
                                 </div>
+                                {cls.remarkCounts.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 text-[10px] text-slate-600">
+                                    {cls.remarkCounts.map((r) => (
+                                      <span
+                                        key={`${cls.id}-${r.cat}`}
+                                        className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100"
+                                      >
+                                        {r.label} {r.count}명
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             );
                           })}
