@@ -402,13 +402,17 @@ Example: [{"studentId": "abc-123", "assignedClassId": "class-1"}, ...]`;
     const response = await result.response;
     const text = response.text();
 
+    console.log('📥 Gemini API Response:', text.substring(0, 500));
+
     // Extract JSON from response
     const jsonMatch = text.match(/\[[\s\S]*\]/);
     if (!jsonMatch) {
+      console.error('❌ No JSON found in response');
       throw new Error('Gemini API가 올바른 형식을 반환하지 않았습니다.');
     }
 
     const assignments: Array<{ studentId: string; assignedClassId: string }> = JSON.parse(jsonMatch[0]);
+    console.log('📋 Parsed assignments:', assignments.length);
 
     // Apply assignments
     const assignedStudents = students.map(student => {
@@ -418,6 +422,34 @@ Example: [{"studentId": "abc-123", "assignedClassId": "class-1"}, ...]`;
         assignedClassId: assignment ? assignment.assignedClassId : null,
       };
     });
+
+    // Check for unassigned students
+    const unassigned = assignedStudents.filter(s => !s.assignedClassId);
+    console.log('⚠️ Unassigned students after AI:', unassigned.length);
+
+    if (unassigned.length > 0) {
+      console.log('🔧 Assigning remaining students using fallback...');
+
+      // Use local algorithm as fallback for unassigned students
+      const classIds = classrooms.map(c => c.id);
+
+      unassigned.forEach(student => {
+        // Find class with minimum load
+        const classCounts = classIds.map(classId => {
+          const count = assignedStudents.filter(s => s.assignedClassId === classId).length;
+          return { classId, count };
+        });
+
+        classCounts.sort((a, b) => a.count - b.count);
+        const targetClassId = classCounts[0].classId;
+
+        student.assignedClassId = targetClassId;
+        console.log(`  ✓ Assigned ${student.name} to ${targetClassId}`);
+      });
+    }
+
+    const finalUnassigned = assignedStudents.filter(s => !s.assignedClassId);
+    console.log('✅ Final unassigned count:', finalUnassigned.length);
 
     return assignedStudents;
   } catch (error) {
