@@ -22,6 +22,7 @@ const App: React.FC = () => {
   const [isTestingApi, setIsTestingApi] = useState<boolean>(false);
   const [apiTestResult, setApiTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [isAutoAssigning, setIsAutoAssigning] = useState<boolean>(false);
+  const [assignProgress, setAssignProgress] = useState<{ step: string; progress: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Load API key from localStorage on mount
@@ -82,6 +83,7 @@ const App: React.FC = () => {
     }
 
     setIsAutoAssigning(true);
+    setAssignProgress({ step: '초기화 중...', progress: 0 });
     console.log('🚀 Starting auto-assign...');
     console.log('📊 Students:', students.length);
     console.log('🏫 Classrooms:', classrooms.length);
@@ -93,6 +95,12 @@ const App: React.FC = () => {
 
       if (geminiApiKey) {
         console.log('🌟 Using Gemini API for assignment...');
+        setAssignProgress({ step: 'Gemini AI에 요청 전송 중...', progress: 20 });
+
+        await new Promise(resolve => setTimeout(resolve, 500)); // Visual feedback
+
+        setAssignProgress({ step: 'AI가 학생 데이터 분석 중...', progress: 40 });
+
         // Use Gemini API if key is available
         assigned = await autoAssignStudentsWithGemini(
           students,
@@ -101,17 +109,37 @@ const App: React.FC = () => {
           geminiApiKey,
           geminiModel
         );
+
+        setAssignProgress({ step: '분반 결과 처리 중...', progress: 80 });
         console.log('✅ Gemini API assignment completed');
       } else {
         console.log('🔧 Using local algorithm for assignment...');
+        setAssignProgress({ step: '학생 데이터 분석 중...', progress: 20 });
+
+        await new Promise(resolve => setTimeout(resolve, 300));
+        setAssignProgress({ step: '성별 및 학력 균형 계산 중...', progress: 40 });
+
+        await new Promise(resolve => setTimeout(resolve, 300));
+        setAssignProgress({ step: '동명이인 검사 중...', progress: 60 });
+
         // Fallback to local algorithm
         assigned = autoAssignStudents(students, classrooms, specialEdReduction);
+
+        setAssignProgress({ step: '최종 검증 중...', progress: 80 });
         console.log('✅ Local assignment completed');
       }
 
+      await new Promise(resolve => setTimeout(resolve, 300));
+      setAssignProgress({ step: '완료!', progress: 100 });
+
       console.log('📝 Assigned students:', assigned.length);
       setStudents(assigned);
-      alert('자동 분반이 완료되었습니다!');
+
+      // Close progress modal after a short delay
+      setTimeout(() => {
+        setAssignProgress(null);
+        alert('자동 분반이 완료되었습니다!');
+      }, 800);
     } catch (error) {
       console.error('❌ Auto-assign error:', error);
       console.error('Error details:', {
@@ -119,6 +147,7 @@ const App: React.FC = () => {
         stack: error instanceof Error ? error.stack : undefined,
         fullError: error
       });
+      setAssignProgress(null);
       alert(error instanceof Error ? error.message : '자동 분반 중 오류가 발생했습니다.');
     } finally {
       setIsAutoAssigning(false);
@@ -555,6 +584,44 @@ const App: React.FC = () => {
             </div>
         )}
       </main>
+
+      {/* Progress Modal */}
+      {assignProgress && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8 space-y-6">
+            <div className="text-center">
+              <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Shuffle size={32} className="text-indigo-600 animate-spin" />
+              </div>
+              <h3 className="text-xl font-bold text-slate-800 mb-2">자동 분반 진행 중</h3>
+              <p className="text-sm text-slate-600">{assignProgress.step}</p>
+            </div>
+
+            {/* Progress Bar */}
+            <div className="space-y-2">
+              <div className="w-full bg-slate-200 rounded-full h-3 overflow-hidden">
+                <div
+                  className="bg-gradient-to-r from-indigo-500 to-violet-500 h-full rounded-full transition-all duration-500 ease-out"
+                  style={{ width: `${assignProgress.progress}%` }}
+                />
+              </div>
+              <div className="flex justify-between text-xs text-slate-500">
+                <span>진행률</span>
+                <span className="font-semibold text-indigo-600">{assignProgress.progress}%</span>
+              </div>
+            </div>
+
+            {/* Info */}
+            <div className="bg-slate-50 rounded-lg p-3 text-xs text-slate-600 text-center">
+              {geminiApiKey ? (
+                <span>🤖 Gemini AI가 최적의 분반을 계산하고 있습니다...</span>
+              ) : (
+                <span>🔧 로컬 알고리즘으로 분반을 처리하고 있습니다...</span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Gemini API Settings Modal */}
       {showApiKeyModal && (
