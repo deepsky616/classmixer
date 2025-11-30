@@ -72,7 +72,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
   // Clone students
   const workingStudents = students.map(s => ({ ...s, assignedClassId: null as string | null }));
   const classIds = classrooms.map(c => c.id);
-  
+
   // --- Class State Tracking ---
   interface ClassTracker {
       count: number;         // Active students (Total - Excluded)
@@ -80,15 +80,21 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
       specialRemarksTotal: number; // For balancing "Remarks" count
       originStats: Record<string, number>; // Tracks ALL students assigned (Active + Excluded)
       assignedGivenNames: Set<string>; // Tracks GIVEN names (substring(1)) to prevent duplication
+      genderCount: { M: number; F: number }; // Track gender distribution
+      levelCount: { A: number; B: number; C: number }; // Track academic level distribution
+      hasSpecialEd: boolean; // Whether this class has special ed students
   }
 
   const classState: Record<string, ClassTracker> = classIds.reduce((acc, id) => {
-    acc[id] = { 
-        count: 0, 
-        penalty: 0, 
+    acc[id] = {
+        count: 0,
+        penalty: 0,
         specialRemarksTotal: 0,
         originStats: {},
-        assignedGivenNames: new Set()
+        assignedGivenNames: new Set(),
+        genderCount: { M: 0, F: 0 },
+        levelCount: { A: 0, B: 0, C: 0 },
+        hasSpecialEd: false
     };
     return acc;
   }, {} as Record<string, ClassTracker>);
@@ -115,12 +121,23 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
 
   const assignToClass = (student: any, classId: string, isSpecialRemark: boolean) => {
       student.assignedClassId = classId;
-      
+
       // IMPORTANT: Excluded categories (Transfer, Deferral, etc.) do NOT count towards the Active Load.
       if (!EXCLUDED_CATEGORIES.includes(student.category)) {
           classState[classId].count += 1;
+
+          // Track gender distribution (only for active students)
+          classState[classId].genderCount[student.gender as 'M' | 'F'] += 1;
+
+          // Track academic level distribution (only for active students)
+          classState[classId].levelCount[student.level as 'A' | 'B' | 'C'] += 1;
       }
-      
+
+      // Track special ed status
+      if (student.category === StudentCategory.SpecialEd) {
+          classState[classId].hasSpecialEd = true;
+      }
+
       // We DO count them for Origin Balance
       ensureOriginStat(classId, student.currentClass);
       classState[classId].originStats[student.currentClass] += 1;
@@ -136,7 +153,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
 
 
   // --- Helper to Select Best Class ---
-  const selectBestClass = (student: Student, candidateIds: string[] = classIds): string => {
+  const selectBestClass = (student: Student, candidateIds: string[] = classIds, prioritizeBalance: boolean = false): string => {
       // 1. Filter out collisions
       let safeCandidates = candidateIds.filter(id => !hasNameCollision(id, student.name));
 
@@ -148,7 +165,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
 
       // If STILL no safe candidates, fall back to original candidate set.
       if (safeCandidates.length === 0) {
-          safeCandidates = candidateIds; 
+          safeCandidates = candidateIds;
       }
 
       // Priority 1: Origin Count
@@ -160,14 +177,38 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
 
       const bestOriginCandidates = safeCandidates.filter(id => getOriginCount(id, student.currentClass) === minOrigin);
 
-      // Priority 2: Effective Load
+      // Priority 2: Gender Balance (if prioritizeBalance is enabled)
+      let genderBalancedCandidates = bestOriginCandidates;
+      if (prioritizeBalance && !EXCLUDED_CATEGORIES.includes(student.category)) {
+          const studentGender = student.gender as 'M' | 'F';
+          let minGenderCount = Infinity;
+          bestOriginCandidates.forEach(id => {
+              const gCount = classState[id].genderCount[studentGender];
+              if (gCount < minGenderCount) minGenderCount = gCount;
+          });
+          genderBalancedCandidates = bestOriginCandidates.filter(id => classState[id].genderCount[studentGender] === minGenderCount);
+      }
+
+      // Priority 3: Academic Level Balance (if prioritizeBalance is enabled)
+      let levelBalancedCandidates = genderBalancedCandidates;
+      if (prioritizeBalance && !EXCLUDED_CATEGORIES.includes(student.category)) {
+          const studentLevel = student.level as 'A' | 'B' | 'C';
+          let minLevelCount = Infinity;
+          genderBalancedCandidates.forEach(id => {
+              const lCount = classState[id].levelCount[studentLevel];
+              if (lCount < minLevelCount) minLevelCount = lCount;
+          });
+          levelBalancedCandidates = genderBalancedCandidates.filter(id => classState[id].levelCount[studentLevel] === minLevelCount);
+      }
+
+      // Priority 4: Effective Load (with special ed reduction applied)
       let minLoad = Infinity;
-      bestOriginCandidates.forEach(id => {
+      levelBalancedCandidates.forEach(id => {
           const l = getEffectiveLoad(id);
           if (l < minLoad) minLoad = l;
       });
 
-      const bestLoadCandidates = bestOriginCandidates.filter(id => getEffectiveLoad(id) === minLoad);
+      const bestLoadCandidates = levelBalancedCandidates.filter(id => getEffectiveLoad(id) === minLoad);
 
       return bestLoadCandidates[Math.floor(Math.random() * bestLoadCandidates.length)];
   };
@@ -259,13 +300,30 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
               }
           });
 
-          const targetId = selectBestClass(student, candidates);
+          // Enable balance prioritization for general pool
+          const targetId = selectBestClass(student, candidates, true);
           assignToClass(student, targetId, false);
       });
   };
 
   processGeneralGroup(males);
   processGeneralGroup(females);
+
+  // Final logging
+  console.log('📊 Final Class Distribution:');
+  classIds.forEach(classId => {
+      const state = classState[classId];
+      const effectiveLoad = getEffectiveLoad(classId);
+      console.log(`  ${classId}:`, {
+          totalCount: state.count,
+          effectiveLoad,
+          hasSpecialEd: state.hasSpecialEd,
+          specialEdReduction: state.hasSpecialEd ? specialEdReduction : 0,
+          gender: state.genderCount,
+          levels: state.levelCount,
+          origins: state.originStats
+      });
+  });
 
   return workingStudents;
 };
@@ -378,24 +436,68 @@ export const autoAssignStudentsWithGemini = async (
 
   const prompt = `You are an expert class assignment algorithm. Assign ${students.length} students to ${classrooms.length} classes optimally.
 
-Rules:
-1. Balance gender distribution across classes
-2. Balance academic levels (A, B, C) across classes
-3. Students with the same given name (ignoring surname/first character) should NOT be in the same class
-4. Distribute students from the same current class evenly across new classes
-5. Special education students (category: "도움반") count as ${specialEdReduction} regular students for load balancing
-6. Categories to distribute evenly: "학습부진", "가정환경", "급우관계", "적응문제"
-7. Excluded categories (do NOT count in load): "전출", "유예", "면제", "유급"
-8. Twin students ("쌍둥이") should be in DIFFERENT classes
+CRITICAL BALANCING REQUIREMENTS (in order of priority):
 
-Students:
+1. **Special Education Load Reduction (HIGHEST PRIORITY)**:
+   - Special education students (category: "도움반") count as ${specialEdReduction} regular students for total class load
+   - When calculating class capacity, use formula: effectiveLoad = actualStudentCount + (specialEdCount × ${specialEdReduction - 1})
+   - Classes with special ed students should have FEWER total students to maintain balanced workload
+   - Example: If specialEdReduction=2, a class with 1 special ed student and 20 regular students has effectiveLoad of 21 (20 + 1×1)
+
+2. **Total Student Count Balance**:
+   - After applying special ed reduction, ALL classes should have nearly equal effective load
+   - Maximum difference between any two classes' effective loads should be ≤ 1 student
+   - Distribute students to minimize variance in effective load across all classes
+
+3. **Previous Class Distribution**:
+   - Students from the same previous class (currentClass) must be distributed as evenly as possible
+   - Each new class should receive approximately equal numbers from each previous class
+   - Avoid clustering students from the same previous class together
+
+4. **Gender Balance**:
+   - Male and female students should be distributed evenly across all classes
+   - Each class should have approximately the same number of males and females
+   - Maximum difference in gender count between classes should be ≤ 2 students
+
+5. **Academic Level Balance (A, B, C)**:
+   - A, B, and C level students should be distributed evenly across all classes
+   - Each class should have approximately equal numbers of each level
+   - This ensures academic diversity and balanced learning environments
+
+6. **Special Categories Distribution**:
+   - Distribute these categories evenly: "학습부진", "가정환경", "급우관계", "적응문제"
+   - No class should have a disproportionate number of students requiring extra support
+
+7. **Name Collision Prevention**:
+   - Students with the same given name (ignoring surname/first character) should NOT be in the same class
+   - Example: "김민준" and "이민준" have the same given name "민준" - must be in different classes
+
+8. **Twin Separation**:
+   - Twin students (category: "쌍둥이") MUST be assigned to DIFFERENT classes
+
+9. **Excluded Categories**:
+   - These categories do NOT count toward class load: "전출", "유예", "면제", "유급"
+   - However, they still need to be assigned to a class for record-keeping
+
+**ALL STUDENTS MUST BE ASSIGNED**: Every student in the input MUST appear in the output array. Missing students is a critical error.
+
+Students Data:
 ${JSON.stringify(studentData, null, 2)}
 
-Classes:
+Classes Data:
 ${JSON.stringify(classData, null, 2)}
 
-Respond with ONLY a JSON array where each element is {studentId: string, assignedClassId: string}.
-Example: [{"studentId": "abc-123", "assignedClassId": "class-1"}, ...]`;
+IMPORTANT: Respond with ONLY a valid JSON array where each element has exactly this format:
+{"studentId": "string", "assignedClassId": "string"}
+
+Every student from the input MUST appear exactly once in your output.
+Do not include any explanatory text before or after the JSON array.
+
+Example format:
+[
+  {"studentId": "abc-123", "assignedClassId": "class-1"},
+  {"studentId": "def-456", "assignedClassId": "class-2"}
+]`;
 
   try {
     const result = await geminiModel.generateContent(prompt);
