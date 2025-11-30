@@ -358,6 +358,15 @@ const App: React.FC = () => {
             </div>
         )}
       </main>
+
+      {/* Footer */}
+      <footer className="bg-white border-t border-slate-200 py-4">
+        <div className="max-w-7xl mx-auto px-4 text-center">
+          <p className="text-sm text-slate-600">
+            Developed by <span className="font-semibold text-slate-800">안양남초 조영석</span>
+          </p>
+        </div>
+      </footer>
     </div>
   );
 };
