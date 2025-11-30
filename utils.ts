@@ -72,6 +72,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
   // Clone students
   const workingStudents = students.map(s => ({ ...s, assignedClassId: null as string | null }));
   const classIds = classrooms.map(c => c.id);
+  const specialEdPenalty = Math.max(0, specialEdReduction); // additional load per 도움반 학생 to force smaller headcount in that class
 
   // --- Class State Tracking ---
   interface ClassTracker {
@@ -152,7 +153,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
   };
 
 
-  // --- Helper to Select Best Class ---
+  // --- Helper to Select Best Class with strict special ed reduction enforcement ---
   const selectBestClass = (student: Student, candidateIds: string[] = classIds, prioritizeBalance: boolean = false): string => {
       // 0. Filter out name collisions first
       let safeCandidates = candidateIds.filter(id => !hasNameCollision(id, student.name));
@@ -211,15 +212,24 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           remarksBalancedCandidates = levelBalancedCandidates.filter(id => classState[id].specialRemarksTotal === minRemarks);
       }
 
-      // Priority 5: Effective Load (with special ed reduction) - applied LAST to adjust for special ed
-      let minLoad = Infinity;
+      // Priority 5: Effective load (active + special-ed penalty)
+      // This makes sure classes with 도움반 학생 naturally get fewer 총원
+      let minEffective = Infinity;
       remarksBalancedCandidates.forEach(id => {
-          const l = getEffectiveLoad(id);
-          if (l < minLoad) minLoad = l;
+          const eff = getEffectiveLoad(id);
+          if (eff < minEffective) minEffective = eff;
       });
-      const bestLoadCandidates = remarksBalancedCandidates.filter(id => getEffectiveLoad(id) === minLoad);
+      const bestLoadCandidates = remarksBalancedCandidates.filter(id => getEffectiveLoad(id) === minEffective);
 
-      return bestLoadCandidates[Math.floor(Math.random() * bestLoadCandidates.length)];
+      // Final tie-breaker: prefer the class with fewer actual students
+      let minCount = Infinity;
+      bestLoadCandidates.forEach(id => {
+          const count = classState[id].count;
+          if (count < minCount) minCount = count;
+      });
+      const bestCountCandidates = bestLoadCandidates.filter(id => classState[id].count === minCount);
+
+      return bestCountCandidates[Math.floor(Math.random() * bestCountCandidates.length)];
   };
 
 
@@ -228,7 +238,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
   specialEdStudents.forEach((student) => {
       const targetId = selectBestClass(student, classIds);
       assignToClass(student, targetId, true);
-      classState[targetId].penalty += specialEdReduction; 
+      classState[targetId].penalty += specialEdPenalty; 
   });
 
 
@@ -472,11 +482,9 @@ CRITICAL BALANCING REQUIREMENTS (in strict order of priority):
    - No class should have a disproportionate number of students requiring extra support
 
 5. **Special Education Load Reduction (FINAL ADJUSTMENT - FIFTH PRIORITY)**:
-   - Special education students (category: "도움반") count as ${specialEdReduction} regular students for total class load
-   - Use formula: effectiveLoad = actualStudentCount + (specialEdCount × ${specialEdReduction - 1})
-   - After distributing all students evenly by previous class, apply this adjustment
-   - Classes with special ed students should have FEWER total students to maintain balanced workload
-   - Example: If specialEdReduction=2, a class with 1 special ed student and 20 regular students has effectiveLoad of 21 (20 + 1×1)
+   - Each special education student (category: "도움반") should reduce the headcount of their class by ${specialEdReduction} students
+   - Use formula: effectiveLoad = actualStudentCount + (specialEdCount × ${specialEdReduction})
+   - Balance classes by **effectiveLoad** so that classes with special ed students end up with ~${specialEdReduction} fewer students than classes without
    - This is the final balancing step after all other distributions are complete
 
 6. **Name Collision Prevention**:

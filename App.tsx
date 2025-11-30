@@ -2,9 +2,9 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { DndContext, DragOverlay, DragEndEvent, useSensor, useSensors, MouseSensor, TouchSensor } from '@dnd-kit/core';
 import { Upload, Shuffle, RefreshCw, Download, FileSpreadsheet, Info, Settings, Heart, Key, X } from 'lucide-react';
 
-import { Student, Classroom } from './types';
+import { Student, Classroom, StudentCategory } from './types';
 import { generateMockStudents, generateClassrooms, autoAssignStudents, autoAssignStudentsWithGemini, parseCSV } from './utils';
-import { TOTAL_CLASSES, TOTAL_STUDENTS_MOCK } from './constants';
+import { TOTAL_CLASSES, TOTAL_STUDENTS_MOCK, EXCLUDED_CATEGORIES } from './constants';
 import { ClassColumn } from './components/ClassColumn';
 import { StudentCard } from './components/StudentCard';
 
@@ -320,6 +320,78 @@ const App: React.FC = () => {
     return sameNameCount > 1;
   }, [activeStudent, students, highlightDuplicates]);
 
+  // Post-assignment analysis for load, duplicates, and recommendations
+  const assignmentAnalysis = useMemo(() => {
+    if (students.length === 0 || classrooms.length === 0) return null;
+
+    const specialEdPenalty = Math.max(0, specialEdReduction);
+    const perClass = classrooms.map((cls) => {
+      const classStudents = students.filter((s) => s.assignedClassId === cls.id);
+      const active = classStudents.filter((s) => !EXCLUDED_CATEGORIES.includes(s.category));
+      const specialEdCount = active.filter((s) => s.category === StudentCategory.SpecialEd).length;
+      const effectiveLoad = active.length + specialEdCount * specialEdPenalty;
+
+      const givenNameCounts = new Map<string, number>();
+      active.forEach((s) => {
+        const given = s.name.length > 1 ? s.name.substring(1) : s.name;
+        givenNameCounts.set(given, (givenNameCounts.get(given) || 0) + 1);
+      });
+      const duplicateNames = Array.from(givenNameCounts.entries())
+        .filter(([, count]) => count > 1)
+        .map(([name, count]) => ({ name, count }));
+
+      const male = active.filter((s) => s.gender === 'M').length;
+      const female = active.length - male;
+
+      return {
+        id: cls.id,
+        name: cls.name,
+        activeCount: active.length,
+        effectiveLoad,
+        specialEdCount,
+        male,
+        female,
+        duplicateNames,
+      };
+    });
+
+    const effectiveLoads = perClass.map((c) => c.effectiveLoad);
+    const minLoad = Math.min(...effectiveLoads);
+    const maxLoad = Math.max(...effectiveLoads);
+    const avgLoad = effectiveLoads.reduce((a, b) => a + b, 0) / effectiveLoads.length;
+
+    const recommendations: string[] = [];
+
+    const overloadedSpecialEd = perClass.filter((c) => c.specialEdCount > 0 && c.effectiveLoad > minLoad + 1);
+    overloadedSpecialEd.forEach((c) => {
+      const diff = Math.max(1, Math.round(c.effectiveLoad - minLoad));
+      recommendations.push(`${c.name}에 도움반 ${c.specialEdCount}명 포함. 감축값 ${specialEdReduction} 적용을 위해 약 ${diff}명 다른 반으로 이동 추천`);
+    });
+
+    const duplicateAlerts = perClass.filter((c) => c.duplicateNames.length > 0);
+    duplicateAlerts.forEach((c) => {
+      const names = c.duplicateNames.map((d) => `${d.name}(${d.count})`).join(', ');
+      recommendations.push(`${c.name}에 동명이인 ${names} 존재 → 다른 반으로 분산`);
+    });
+
+    const genderSkew = perClass.filter((c) => Math.abs(c.male - c.female) >= 3);
+    genderSkew.forEach((c) => {
+      recommendations.push(`${c.name} 성비 불균형 (남 ${c.male}, 여 ${c.female}) → 한두 명 교환하면 균형`);
+    });
+
+    if (recommendations.length === 0) {
+      recommendations.push('큰 불균형이 없습니다. 동명이인과 도움반 총원만 최종 확인하세요.');
+    }
+
+    return {
+      perClass,
+      avgEffectiveLoad: Number(avgLoad.toFixed(1)),
+      loadSpread: Number((maxLoad - minLoad).toFixed(1)),
+      minEffectiveLoad: minLoad,
+      recommendations,
+    };
+  }, [students, classrooms, specialEdReduction]);
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       
@@ -489,6 +561,58 @@ const App: React.FC = () => {
                 {activeStudent ? <StudentCard student={activeStudent} duplicateColorIndex={isDraggingDuplicate ? 0 : undefined} /> : null}
             </DragOverlay>
         </DndContext>
+
+        {students.length > 0 && assignmentAnalysis && (
+            <div className="max-w-7xl mx-auto mt-6 space-y-4">
+                <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
+                    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between mb-3">
+                        <div>
+                            <h3 className="text-base font-bold text-slate-800">분반 분석</h3>
+                            <p className="text-sm text-slate-500">도움반 감축 {specialEdReduction}명 기준 유효 총원과 동명이인 현황을 확인하세요.</p>
+                        </div>
+                        <div className="text-sm text-slate-600">
+                            평균 유효총원 <span className="font-semibold text-slate-800">{assignmentAnalysis.avgEffectiveLoad}</span>명
+                            <span className="text-slate-400 mx-1">·</span>
+                            편차 <span className="font-semibold text-slate-800">{assignmentAnalysis.loadSpread}</span>명
+                        </div>
+                    </div>
+
+                    <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
+                        {assignmentAnalysis.perClass.map((cls) => (
+                            <div key={cls.id} className="border border-slate-200 rounded-lg p-3 bg-slate-50/70">
+                                <div className="flex items-center justify-between mb-1">
+                                    <span className="font-semibold text-slate-800">{cls.name}</span>
+                                    <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명</span>
+                                </div>
+                                <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
+                                    <span>실총원 {cls.activeCount}명</span>
+                                    <span className="text-rose-600 font-medium">도움 {cls.specialEdCount}명</span>
+                                    <span className="text-blue-600">남 {cls.male}</span>
+                                    <span className="text-pink-600">여 {cls.female}</span>
+                                </div>
+                                {cls.duplicateNames.length > 0 && (
+                                    <div className="mt-1 text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded px-2 py-1">
+                                        동명이인: {cls.duplicateNames.map((d) => `${d.name}×${d.count}`).join(', ')}
+                                    </div>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
+                    <div className="flex items-center gap-2 mb-2">
+                        <Info size={16} className="text-indigo-500" />
+                        <h4 className="font-semibold text-slate-800 text-sm">추천 사항</h4>
+                    </div>
+                    <ul className="list-disc list-inside text-sm text-slate-600 space-y-1">
+                        {assignmentAnalysis.recommendations.map((rec, idx) => (
+                            <li key={idx}>{rec}</li>
+                        ))}
+                    </ul>
+                </div>
+            </div>
+        )}
 
         {students.length === 0 && (
             <div className="max-w-4xl mx-auto mt-12 space-y-8">
