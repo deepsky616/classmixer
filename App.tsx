@@ -429,12 +429,11 @@ const App: React.FC = () => {
   }, [students, classrooms, specialEdReduction]);
 
   const handleToggleAnalysis = () => {
-    const next = !showAnalysis;
-    setShowAnalysis(next);
-    if (!next) return;
-    setTimeout(() => {
-      analysisRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 0);
+    if (!assignmentAnalysis || students.length === 0) {
+      alert('분석을 보려면 학생 데이터를 불러오거나 분반을 실행하세요.');
+      return;
+    }
+    setShowAnalysis((prev) => !prev);
   };
 
   return (
@@ -453,6 +452,15 @@ const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
+            <button
+              onClick={() => setShowInstructionsModal(true)}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg border bg-white border-slate-200 hover:bg-slate-50 text-slate-700 transition-colors"
+              title="사용 방법 안내 열기"
+            >
+              <Info size={14} />
+              <span className="text-xs font-medium">사용법</span>
+            </button>
+
             {/* Gemini API Settings Button */}
             <button
               onClick={() => {
@@ -469,15 +477,6 @@ const App: React.FC = () => {
             >
               <Key size={14} />
               <span className="text-xs font-medium">{geminiApiKey ? 'API 연결됨' : 'API 설정'}</span>
-            </button>
-
-            <button
-              onClick={() => setShowInstructionsModal(true)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg border bg-white border-slate-200 hover:bg-slate-50 text-slate-700 transition-colors"
-              title="사용 방법 안내 열기"
-            >
-              <Info size={14} />
-              <span className="text-xs font-medium">사용법</span>
             </button>
 
             {/* Class Count Control */}
@@ -624,105 +623,117 @@ const App: React.FC = () => {
             </DragOverlay>
         </DndContext>
 
-        {students.length > 0 && assignmentAnalysis && showAnalysis && (
-            <div ref={analysisRef} className="max-w-7xl mx-auto mt-6 space-y-4">
-                <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
-                    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between mb-3">
-                        <div>
-                            <h3 className="text-base font-bold text-slate-800">분반 분석</h3>
-                            <p className="text-sm text-slate-500">도움반 감축 {specialEdReduction}명 기준 유효 총학생수와 동명이인 현황을 확인하세요.</p>
-                        </div>
-                        <div className="text-sm text-slate-600">
-                            평균 유효총학생수 <span className="font-semibold text-slate-800">{assignmentAnalysis.avgEffectiveLoad}</span>명
-                            <span className="text-slate-400 mx-1">·</span>
-                            편차 <span className="font-semibold text-slate-800">{assignmentAnalysis.loadSpread}</span>명
-                        </div>
-                    </div>
-
-                    <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
-                        {assignmentAnalysis.perClass.map((cls) => (
-                            <div key={cls.id} className="border border-slate-200 rounded-lg p-3 bg-slate-50/70">
-                                <div className="flex items-center justify-between mb-1">
-                                    <span className="font-semibold text-slate-800">{cls.name}</span>
-                                    <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명</span>
-                                </div>
-                                <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
-                                    <span>실총학생수 {cls.activeCount}명</span>
-                                    <span className="text-rose-600 font-medium">도움 {cls.specialEdCount}명</span>
-                                    <span className="text-blue-600">남 {cls.male}</span>
-                                    <span className="text-pink-600">여 {cls.female}</span>
-                                </div>
-                                {cls.duplicateNames.length > 0 && (
-                                    <div className="mt-1 text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded px-2 py-1">
-                                        동명이인: {cls.duplicateNames.map((d) => `${d.name}×${d.count}`).join(', ')}
-                                    </div>
-                                )}
-                            </div>
-                        ))}
-                    </div>
+        {/* Analysis Modal */}
+        {showAnalysis && assignmentAnalysis && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+            <div ref={analysisRef} className="bg-white rounded-2xl shadow-2xl max-w-6xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-xl font-bold text-slate-800">분반 분석</h3>
+                  <p className="text-sm text-slate-500">도움반 감축 {specialEdReduction}명 기준 유효 총학생수와 동명이인 현황을 확인하세요.</p>
                 </div>
+                <div className="flex items-center gap-3">
+                  <div className="text-sm text-slate-600">
+                    평균 유효총학생수 <span className="font-semibold text-slate-800">{assignmentAnalysis.avgEffectiveLoad}</span>명
+                    <span className="text-slate-400 mx-1">·</span>
+                    편차 <span className="font-semibold text-slate-800">{assignmentAnalysis.loadSpread}</span>명
+                  </div>
+                  <button
+                    onClick={() => setShowAnalysis(false)}
+                    className="text-slate-400 hover:text-slate-600"
+                    aria-label="분석 닫기"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+              </div>
 
-                <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
-                    <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-2">
-                            <Info size={16} className="text-indigo-500" />
-                            <h4 className="font-semibold text-slate-800 text-sm">그래프 요약</h4>
-                        </div>
-                        <span className="text-[11px] text-slate-500">막대 길이: 유효 총학생수 기준</span>
-                    </div>
-                    <div className="space-y-2">
-                        {assignmentAnalysis.perClass
-                          .slice()
-                          .sort((a, b) => b.effectiveLoad - a.effectiveLoad)
-                          .map((cls) => {
-                            const width = Math.max(5, Math.round((cls.effectiveLoad / assignmentAnalysis.maxEffectiveLoad) * 100));
-                            return (
-                              <div key={cls.id} className="space-y-1">
-                                <div className="flex items-center justify-between text-xs text-slate-600">
-                                  <span className="font-medium text-slate-800">{cls.name}</span>
-                                  <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명 / 실총학생수 {cls.activeCount}명</span>
-                                </div>
-                                <div className="h-3 bg-slate-100 rounded-full overflow-hidden">
-                                  <div
-                                    className="h-full bg-gradient-to-r from-indigo-500 to-violet-500"
-                                    style={{ width: `${width}%` }}
-                                  />
-                                </div>
-                                <div className="flex gap-2 text-[11px] text-slate-500">
-                                  <span className="text-rose-600">도움 {cls.specialEdCount}</span>
-                                  <span className="text-blue-600">남 {cls.male}</span>
-                                  <span className="text-pink-600">여 {cls.female}</span>
-                                </div>
-                                {cls.remarkCounts.length > 0 && (
-                                  <div className="flex flex-wrap gap-1 text-[10px] text-slate-600">
-                                    {cls.remarkCounts.map((r) => (
-                                      <span
-                                        key={`${cls.id}-${r.cat}`}
-                                        className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100"
-                                      >
-                                        {r.label} {r.count}명
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
+              <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
+                <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
+                  {assignmentAnalysis.perClass.map((cls) => (
+                      <div key={cls.id} className="border border-slate-200 rounded-lg p-3 bg-slate-50/70">
+                          <div className="flex items-center justify-between mb-1">
+                              <span className="font-semibold text-slate-800">{cls.name}</span>
+                              <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명</span>
+                          </div>
+                          <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
+                              <span>실총학생수 {cls.activeCount}명</span>
+                              <span className="text-rose-600 font-medium">도움 {cls.specialEdCount}명</span>
+                              <span className="text-blue-600">남 {cls.male}</span>
+                              <span className="text-pink-600">여 {cls.female}</span>
+                          </div>
+                          {cls.duplicateNames.length > 0 && (
+                              <div className="mt-1 text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded px-2 py-1">
+                                  동명이인: {cls.duplicateNames.map((d) => `${d.name}×${d.count}`).join(', ')}
                               </div>
-                            );
-                          })}
-                    </div>
+                          )}
+                      </div>
+                  ))}
                 </div>
+              </div>
 
-                <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
-                    <div className="flex items-center gap-2 mb-2">
-                        <Info size={16} className="text-indigo-500" />
-                        <h4 className="font-semibold text-slate-800 text-sm">추천 사항</h4>
-                    </div>
-                    <ul className="list-disc list-inside text-sm text-slate-600 space-y-1">
-                        {assignmentAnalysis.recommendations.map((rec, idx) => (
-                            <li key={idx}>{rec}</li>
-                        ))}
-                    </ul>
-                </div>
+              <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
+                  <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-2">
+                          <Info size={16} className="text-indigo-500" />
+                          <h4 className="font-semibold text-slate-800 text-sm">그래프 요약</h4>
+                      </div>
+                      <span className="text-[11px] text-slate-500">막대 길이: 유효 총학생수 기준</span>
+                  </div>
+                  <div className="space-y-2">
+                      {assignmentAnalysis.perClass
+                        .slice()
+                        .sort((a, b) => b.effectiveLoad - a.effectiveLoad)
+                        .map((cls) => {
+                          const width = Math.max(5, Math.round((cls.effectiveLoad / assignmentAnalysis.maxEffectiveLoad) * 100));
+                          return (
+                            <div key={cls.id} className="space-y-1">
+                              <div className="flex items-center justify-between text-xs text-slate-600">
+                                <span className="font-medium text-slate-800">{cls.name}</span>
+                                <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명 / 실총학생수 {cls.activeCount}명</span>
+                              </div>
+                              <div className="h-3 bg-slate-100 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-gradient-to-r from-indigo-500 to-violet-500"
+                                  style={{ width: `${width}%` }}
+                                />
+                              </div>
+                              <div className="flex gap-2 text-[11px] text-slate-500">
+                                <span className="text-rose-600">도움 {cls.specialEdCount}</span>
+                                <span className="text-blue-600">남 {cls.male}</span>
+                                <span className="text-pink-600">여 {cls.female}</span>
+                              </div>
+                              {cls.remarkCounts.length > 0 && (
+                                <div className="flex flex-wrap gap-1 text-[10px] text-slate-600">
+                                  {cls.remarkCounts.map((r) => (
+                                    <span
+                                      key={`${cls.id}-${r.cat}`}
+                                      className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100"
+                                    >
+                                      {r.label} {r.count}명
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                  </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                      <Info size={16} className="text-indigo-500" />
+                      <h4 className="font-semibold text-slate-800 text-sm">추천 사항</h4>
+                  </div>
+                  <ul className="list-disc list-inside text-sm text-slate-600 space-y-1">
+                      {assignmentAnalysis.recommendations.map((rec, idx) => (
+                          <li key={idx}>{rec}</li>
+                      ))}
+                  </ul>
+              </div>
             </div>
+          </div>
         )}
 
         {students.length === 0 && (
