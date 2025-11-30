@@ -168,16 +168,23 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           safeCandidates = candidateIds;
       }
 
-      // Priority 1: Origin Count
-      let minOrigin = Infinity;
+      // HIGHEST PRIORITY: Effective Load (with special ed reduction) - ensure balanced total count first
+      let minLoad = Infinity;
       safeCandidates.forEach(id => {
+          const l = getEffectiveLoad(id);
+          if (l < minLoad) minLoad = l;
+      });
+      const bestLoadCandidates = safeCandidates.filter(id => getEffectiveLoad(id) === minLoad);
+
+      // Priority 2: Origin Count - distribute students from same previous class evenly
+      let minOrigin = Infinity;
+      bestLoadCandidates.forEach(id => {
           const o = getOriginCount(id, student.currentClass);
           if (o < minOrigin) minOrigin = o;
       });
+      const bestOriginCandidates = bestLoadCandidates.filter(id => getOriginCount(id, student.currentClass) === minOrigin);
 
-      const bestOriginCandidates = safeCandidates.filter(id => getOriginCount(id, student.currentClass) === minOrigin);
-
-      // Priority 2: Gender Balance (if prioritizeBalance is enabled)
+      // Priority 3: Gender Balance (if prioritizeBalance is enabled)
       let genderBalancedCandidates = bestOriginCandidates;
       if (prioritizeBalance && !EXCLUDED_CATEGORIES.includes(student.category)) {
           const studentGender = student.gender as 'M' | 'F';
@@ -189,7 +196,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           genderBalancedCandidates = bestOriginCandidates.filter(id => classState[id].genderCount[studentGender] === minGenderCount);
       }
 
-      // Priority 3: Academic Level Balance (if prioritizeBalance is enabled)
+      // Priority 4: Academic Level Balance (if prioritizeBalance is enabled)
       let levelBalancedCandidates = genderBalancedCandidates;
       if (prioritizeBalance && !EXCLUDED_CATEGORIES.includes(student.category)) {
           const studentLevel = student.level as 'A' | 'B' | 'C';
@@ -201,16 +208,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           levelBalancedCandidates = genderBalancedCandidates.filter(id => classState[id].levelCount[studentLevel] === minLevelCount);
       }
 
-      // Priority 4: Effective Load (with special ed reduction applied)
-      let minLoad = Infinity;
-      levelBalancedCandidates.forEach(id => {
-          const l = getEffectiveLoad(id);
-          if (l < minLoad) minLoad = l;
-      });
-
-      const bestLoadCandidates = levelBalancedCandidates.filter(id => getEffectiveLoad(id) === minLoad);
-
-      return bestLoadCandidates[Math.floor(Math.random() * bestLoadCandidates.length)];
+      return levelBalancedCandidates[Math.floor(Math.random() * levelBalancedCandidates.length)];
   };
 
 
@@ -438,44 +436,43 @@ export const autoAssignStudentsWithGemini = async (
 
 CRITICAL BALANCING REQUIREMENTS (in order of priority):
 
-1. **Special Education Load Reduction (HIGHEST PRIORITY)**:
+1. **Total Student Count Balance (HIGHEST PRIORITY)**:
    - Special education students (category: "도움반") count as ${specialEdReduction} regular students for total class load
-   - When calculating class capacity, use formula: effectiveLoad = actualStudentCount + (specialEdCount × ${specialEdReduction - 1})
+   - Use formula: effectiveLoad = actualStudentCount + (specialEdCount × ${specialEdReduction - 1})
+   - ALL classes MUST have nearly equal effective load (maximum difference ≤ 1 student)
    - Classes with special ed students should have FEWER total students to maintain balanced workload
    - Example: If specialEdReduction=2, a class with 1 special ed student and 20 regular students has effectiveLoad of 21 (20 + 1×1)
 
-2. **Total Student Count Balance**:
-   - After applying special ed reduction, ALL classes should have nearly equal effective load
-   - Maximum difference between any two classes' effective loads should be ≤ 1 student
-   - Distribute students to minimize variance in effective load across all classes
+2. **Previous Class Distribution (CRITICAL - SECOND PRIORITY)**:
+   - THIS IS EXTREMELY IMPORTANT: Students from the same previous class (currentClass) MUST be distributed as evenly as possible
+   - Each new class should receive approximately EQUAL numbers from each previous class
+   - Example: If there are 25 students from previous class "1" and 5 new classes, each new class should get exactly 5 students from class "1"
+   - AVOID: One class getting 1 student from class "1" while another class gets 5 students from class "1"
+   - The variance in origin class distribution should be minimized across all new classes
+   - This is critical to prevent clustering of students from the same previous class
 
-3. **Previous Class Distribution**:
-   - Students from the same previous class (currentClass) must be distributed as evenly as possible
-   - Each new class should receive approximately equal numbers from each previous class
-   - Avoid clustering students from the same previous class together
-
-4. **Gender Balance**:
+3. **Gender Balance**:
    - Male and female students should be distributed evenly across all classes
    - Each class should have approximately the same number of males and females
    - Maximum difference in gender count between classes should be ≤ 2 students
 
-5. **Academic Level Balance (A, B, C)**:
+4. **Academic Level Balance (A, B, C)**:
    - A, B, and C level students should be distributed evenly across all classes
    - Each class should have approximately equal numbers of each level
    - This ensures academic diversity and balanced learning environments
 
-6. **Special Categories Distribution**:
+5. **Special Categories Distribution**:
    - Distribute these categories evenly: "학습부진", "가정환경", "급우관계", "적응문제"
    - No class should have a disproportionate number of students requiring extra support
 
-7. **Name Collision Prevention**:
+6. **Name Collision Prevention**:
    - Students with the same given name (ignoring surname/first character) should NOT be in the same class
    - Example: "김민준" and "이민준" have the same given name "민준" - must be in different classes
 
-8. **Twin Separation**:
+7. **Twin Separation**:
    - Twin students (category: "쌍둥이") MUST be assigned to DIFFERENT classes
 
-9. **Excluded Categories**:
+8. **Excluded Categories**:
    - These categories do NOT count toward class load: "전출", "유예", "면제", "유급"
    - However, they still need to be assigned to a class for record-keeping
 
