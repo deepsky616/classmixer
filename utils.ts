@@ -254,6 +254,105 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
       classState[targetId].penalty += specialEdPenalty; 
   });
 
+  // --- Post-step: strictly enforce headcount reduction for classes with special ed ---
+  const rebalanceSpecialEdLoads = () => {
+      const getGivenName = (name: string) => (name.length > 1 ? name.substring(1) : name);
+
+      const summarize = () => {
+          const summary: Record<string, {
+              activeCount: number;
+              specialEdCount: number;
+              activeIds: string[];
+              activeNonSpecialIds: string[];
+              givenNames: Set<string>;
+          }> = {};
+          classIds.forEach(id => {
+              summary[id] = { activeCount: 0, specialEdCount: 0, activeIds: [], activeNonSpecialIds: [], givenNames: new Set() };
+          });
+
+          workingStudents.forEach(s => {
+              if (!s.assignedClassId || !summary[s.assignedClassId]) return;
+              const bucket = summary[s.assignedClassId];
+              if (!EXCLUDED_CATEGORIES.includes(s.category)) {
+                  bucket.activeCount += 1;
+                  bucket.activeIds.push(s.id);
+                  bucket.givenNames.add(getGivenName(s.name));
+                  if (s.category !== StudentCategory.SpecialEd) bucket.activeNonSpecialIds.push(s.id);
+                  if (s.category === StudentCategory.SpecialEd) bucket.specialEdCount += 1;
+              } else {
+                  bucket.givenNames.add(getGivenName(s.name));
+              }
+          });
+          return summary;
+      };
+
+      const hasNameCollisionInClass = (classId: string, studentName: string, summary: ReturnType<typeof summarize>) => {
+          const given = getGivenName(studentName);
+          return summary[classId].givenNames.has(given);
+      };
+
+      let moved = true;
+      while (moved) {
+          moved = false;
+          const current = summarize();
+          const nonSpecialClasses = classIds.filter(id => current[id].specialEdCount === 0);
+          const baselineNonSpecial = nonSpecialClasses.length > 0
+            ? nonSpecialClasses.reduce((acc, id) => acc + current[id].activeCount, 0) / nonSpecialClasses.length
+            : classIds.reduce((acc, id) => acc + current[id].activeCount, 0) / classIds.length;
+
+          const allowedActiveFor = (classId: string) => {
+              const info = current[classId];
+              return Math.max(0, Math.round(baselineNonSpecial - info.specialEdCount * specialEdReduction));
+          };
+          const specialClasses = classIds
+            .filter(id => current[id].specialEdCount > 0)
+            .sort((a, b) => current[b].activeCount - current[a].activeCount);
+
+          const destinationPool = classIds
+            .filter(id => current[id].specialEdCount === 0)
+            .sort((a, b) => current[a].activeCount - current[b].activeCount);
+
+          for (const sid of specialClasses) {
+              const info = current[sid];
+              const allowed = allowedActiveFor(sid);
+              if (info.activeCount <= allowed) continue;
+              if (info.activeNonSpecialIds.length === 0) continue; // nothing we can move out
+
+              const candidateId = info.activeNonSpecialIds[0];
+              const student = workingStudents.find(s => s.id === candidateId);
+              if (!student) continue;
+
+              let targetDest = '';
+              for (const destId of destinationPool) {
+                  if (!hasNameCollisionInClass(destId, student.name, current)) {
+                      targetDest = destId;
+                      break;
+                  }
+              }
+
+              if (!targetDest) {
+                  const fallbackOrder = classIds
+                    .filter(id => id !== sid)
+                    .sort((a, b) => current[a].activeCount - current[b].activeCount);
+                  for (const destId of fallbackOrder) {
+                      if (!hasNameCollisionInClass(destId, student.name, current)) {
+                          targetDest = destId;
+                          break;
+                      }
+                  }
+              }
+
+              if (!targetDest) continue;
+
+              student.assignedClassId = targetDest;
+              moved = true;
+              break; // recompute after each move
+          }
+      }
+  };
+
+  rebalanceSpecialEdLoads();
+
 
   // --- Step 2: Assign Targeted Specials (Exclude Twin, Transfer, etc) ---
   const targetedCategories = [
