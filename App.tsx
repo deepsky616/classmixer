@@ -753,6 +753,7 @@ const App: React.FC = () => {
                                 <div className="flex-1">
                                     <h5 className="font-semibold text-slate-800 mb-1">설정</h5>
                                     <p className="text-xs text-slate-600 mb-2">우측 상단에서 <strong>'진급 반 수'</strong>, <strong>'도움반 감축'</strong>을 설정하고 필요하면 <strong>'API 설정'</strong>으로 Gemini 키를 입력하세요.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 Google AI Studio → “API Keys”에서 키를 발급해 붙여넣으면 AI 분반을 사용할 수 있습니다.</p>
                                     <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 감축값만큼 도움반이 있는 반의 총원이 줄어들어 다른 반으로 이동됩니다.</p>
                                 </div>
                             </div>

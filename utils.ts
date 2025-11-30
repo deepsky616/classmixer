@@ -476,7 +476,10 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
 
           const maxSpecialId = specialRemarkClasses[0];
           const minNonSpecialId = nonSpecialTargets[0];
-          if (current[maxSpecialId].remarkIds.length <= current[minNonSpecialId].remarkIds.length) break;
+          const specialRemarkCount = current[maxSpecialId].remarkIds.length;
+          const targetRemarkCount = current[minNonSpecialId].remarkIds.length;
+          if (specialRemarkCount === 0) break;
+          if (specialRemarkCount <= targetRemarkCount - 1) break; // keep special-ed class strictly lower than non-special if possible
 
           const candidates = current[maxSpecialId].remarkIds
             .map(id => workingStudents.find(s => s.id === id))
@@ -745,7 +748,7 @@ CRITICAL BALANCING REQUIREMENTS (in strict order of priority):
    - Special education students ("도움반") MUST be spread as evenly as possible across different classes (round-robin). Avoid putting more than one in the same class unless unavoidable.
    - All remark students (any 비고 except 전출/유예/면제/유급/쌍둥이) must be evenly distributed across classes as a hard constraint.
    - If perfect headcount parity is impossible, you may place extra students into the class that currently has the FEWEST remark students (same exclusion list) while still respecting name/twin rules.
-   - Classes with special ed students should, when possible, have FEWER remark students (same exclusion list) than classes without special ed.
+   - Classes with special ed students MUST end up with strictly FEWER remark students (same exclusion list) than classes without special ed, unless no legal moves exist (name/twin constraints).
 
 5. **Special Education Load Reduction (FINAL ADJUSTMENT - FIFTH PRIORITY)**:
    - Each special education student (category: "도움반") should reduce the headcount of their class by ${specialEdReduction} students
