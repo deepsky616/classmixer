@@ -322,18 +322,75 @@ const App: React.FC = () => {
         </DndContext>
 
         {students.length === 0 && (
-            <div className="max-w-xl mx-auto mt-20 text-center space-y-6">
-                <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto text-indigo-400">
-                    <Upload size={36} />
+            <div className="max-w-4xl mx-auto mt-12 space-y-8">
+                <div className="text-center space-y-4">
+                    <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto text-indigo-400">
+                        <Upload size={36} />
+                    </div>
+                    <div>
+                        <h3 className="text-2xl font-bold text-slate-800 mb-2">분반 데이터를 불러와주세요</h3>
+                        <p className="text-slate-500 max-w-md mx-auto">
+                            CSV 파일을 업로드하거나 테스트를 위해 예시 데이터를 생성하여 분반 작업을 시작하세요.
+                        </p>
+                    </div>
                 </div>
-                <div>
-                    <h3 className="text-xl font-bold text-slate-800 mb-2">분반 데이터를 불러와주세요</h3>
-                    <p className="text-slate-500 max-w-sm mx-auto">
-                        CSV 파일을 업로드하거나 테스트를 위해 예시 데이터를 생성하여 분반 작업을 시작하세요.
-                    </p>
+
+                {/* 사용 방법 안내 */}
+                <div className="bg-gradient-to-br from-indigo-50 to-violet-50 p-6 rounded-2xl border border-indigo-100">
+                    <h4 className="text-lg font-bold text-slate-800 mb-4 text-center">📚 ClassMixer 사용 방법</h4>
+
+                    <div className="grid md:grid-cols-2 gap-4">
+                        {/* Step 1 */}
+                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                            <div className="flex items-start gap-3">
+                                <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">1</div>
+                                <div className="flex-1">
+                                    <h5 className="font-semibold text-slate-800 mb-1">학생 데이터 준비</h5>
+                                    <p className="text-xs text-slate-600 mb-2">상단의 <strong>'양식 받기'</strong> 버튼을 클릭하여 CSV 양식을 다운로드하고, 학생 정보를 입력하세요.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 또는 <strong>'예시 데이터 생성'</strong>으로 먼저 테스트해보세요!</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Step 2 */}
+                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                            <div className="flex items-start gap-3">
+                                <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">2</div>
+                                <div className="flex-1">
+                                    <h5 className="font-semibold text-slate-800 mb-1">설정 조정</h5>
+                                    <p className="text-xs text-slate-600 mb-2">우측 상단에서 <strong>'진급 반 수'</strong>와 <strong>'도움반 감축'</strong> 값을 원하는 대로 설정하세요.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 도움반 학생 1명당 일반 학생 몇 명을 차감할지 설정합니다.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Step 3 */}
+                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                            <div className="flex items-start gap-3">
+                                <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">3</div>
+                                <div className="flex-1">
+                                    <h5 className="font-semibold text-slate-800 mb-1">자동 분반 실행</h5>
+                                    <p className="text-xs text-slate-600 mb-2"><strong>'자동 분반 실행'</strong> 버튼을 클릭하면 AI가 성별, 그룹, 특수사항을 고려하여 균형있게 분반합니다.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 동명이인이 같은 반에 배정되지 않도록 자동으로 조정됩니다!</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Step 4 */}
+                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                            <div className="flex items-start gap-3">
+                                <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">4</div>
+                                <div className="flex-1">
+                                    <h5 className="font-semibold text-slate-800 mb-1">수동 조정 및 다운로드</h5>
+                                    <p className="text-xs text-slate-600 mb-2">학생 카드를 드래그하여 반을 이동시킬 수 있습니다. 완료 후 <strong>'결과 다운로드'</strong>를 클릭하세요.</p>
+                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 각 반의 통계를 확인하며 세밀하게 조정 가능합니다.</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
-                
-                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm text-left max-w-sm mx-auto">
+
+                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm text-left max-w-2xl mx-auto">
                     <h4 className="text-sm font-semibold text-slate-700 flex items-center gap-2 mb-3">
                         <Info size={14} className="text-indigo-500"/>
                         CSV 파일 형식 안내
@@ -347,7 +404,7 @@ const App: React.FC = () => {
                         <li><strong>비고</strong>: 전출, 유예, 면제, 유급, 도움, 학습, 쌍둥이, 가정, 관계, 적응</li>
                     </ul>
                     <div className="mt-3 text-center">
-                        <button 
+                        <button
                             onClick={downloadCSVTemplate}
                             className="text-indigo-600 hover:text-indigo-700 text-xs font-medium underline"
                         >
