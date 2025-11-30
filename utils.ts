@@ -353,6 +353,70 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
 
   rebalanceSpecialEdLoads();
 
+  // --- Post-step: rebalance remark (비고) students (excluding excluded categories) evenly ---
+  const rebalanceRemarkCounts = () => {
+      const isRemark = (s: Student) =>
+        !EXCLUDED_CATEGORIES.includes(s.category) &&
+        s.category !== StudentCategory.Normal &&
+        s.category !== StudentCategory.Twin; // 쌍둥이는 균등 분배 대상에서 제외
+      const getGivenName = (name: string) => (name.length > 1 ? name.substring(1) : name);
+
+      const summarize = () => {
+          const summary: Record<string, { remarkIds: string[]; givenNames: Set<string>; activeCount: number }> = {};
+          classIds.forEach(id => { summary[id] = { remarkIds: [], givenNames: new Set(), activeCount: 0 }; });
+          workingStudents.forEach(s => {
+              const cid = s.assignedClassId;
+              if (!cid || !summary[cid]) return;
+              if (!EXCLUDED_CATEGORIES.includes(s.category)) summary[cid].activeCount += 1;
+              if (isRemark(s)) summary[cid].remarkIds.push(s.id);
+              summary[cid].givenNames.add(getGivenName(s.name));
+          });
+          return summary;
+      };
+
+      const totalRemark = workingStudents.filter(isRemark).length;
+      if (totalRemark === 0) return;
+
+      let moved = true;
+      while (moved) {
+          moved = false;
+          const current = summarize();
+          const ordered = classIds
+            .map(id => ({ id, count: current[id].remarkIds.length }))
+            .sort((a, b) => b.count - a.count);
+
+          const maxEntry = ordered[0];
+          const minEntry = ordered[ordered.length - 1];
+          if (!maxEntry || !minEntry) break;
+          if (maxEntry.count - minEntry.count <= 1) break; // balanced enough
+
+          // pick a movable remark student from the high-count class (avoid special ed if possible)
+          const candidatesInHigh = current[maxEntry.id].remarkIds
+            .map(id => workingStudents.find(s => s.id === id))
+            .filter(Boolean) as Student[];
+          let studentToMove = candidatesInHigh.find(s => s.category !== StudentCategory.SpecialEd);
+          if (!studentToMove) studentToMove = candidatesInHigh[0];
+          if (!studentToMove) break;
+
+          // find destination with no name collision
+          let targetDest = '';
+          for (const dest of classIds.sort((a, b) => current[a].remarkIds.length - current[b].remarkIds.length)) {
+              if (dest === maxEntry.id) continue;
+              const given = getGivenName(studentToMove.name);
+              if (!current[dest].givenNames.has(given)) {
+                  targetDest = dest;
+                  break;
+              }
+          }
+          if (!targetDest) break;
+
+          studentToMove.assignedClassId = targetDest;
+          moved = true;
+      }
+  };
+
+  rebalanceRemarkCounts();
+
 
   // --- Step 2: Assign Targeted Specials (Exclude Twin, Transfer, etc) ---
   const targetedCategories = [
@@ -593,6 +657,7 @@ CRITICAL BALANCING REQUIREMENTS (in strict order of priority):
    - Exclude from this count: "전출", "유예", "면제", "유급", "쌍둥이"
    - No class should have a disproportionate number of students requiring extra support
    - Special education students ("도움반") MUST be spread as evenly as possible across different classes (round-robin). Avoid putting more than one in the same class unless unavoidable.
+   - All remark students (any 비고 except 전출/유예/면제/유급/쌍둥이) must be evenly distributed across classes as a hard constraint.
 
 5. **Special Education Load Reduction (FINAL ADJUSTMENT - FIFTH PRIORITY)**:
    - Each special education student (category: "도움반") should reduce the headcount of their class by ${specialEdReduction} students
