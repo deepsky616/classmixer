@@ -23,7 +23,9 @@ const App: React.FC = () => {
   const [apiTestResult, setApiTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [isAutoAssigning, setIsAutoAssigning] = useState<boolean>(false);
   const [assignProgress, setAssignProgress] = useState<{ step: string; progress: number } | null>(null);
+  const [showAnalysis, setShowAnalysis] = useState<boolean>(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const analysisRef = useRef<HTMLDivElement | null>(null);
 
   // Load API key from localStorage on mount
   useEffect(() => {
@@ -359,6 +361,7 @@ const App: React.FC = () => {
     const minLoad = Math.min(...effectiveLoads);
     const maxLoad = Math.max(...effectiveLoads);
     const avgLoad = effectiveLoads.reduce((a, b) => a + b, 0) / effectiveLoads.length;
+    const maxDisplayLoad = Math.max(1, maxLoad);
 
     const recommendations: string[] = [];
 
@@ -388,9 +391,19 @@ const App: React.FC = () => {
       avgEffectiveLoad: Number(avgLoad.toFixed(1)),
       loadSpread: Number((maxLoad - minLoad).toFixed(1)),
       minEffectiveLoad: minLoad,
+      maxEffectiveLoad: maxDisplayLoad,
       recommendations,
     };
   }, [students, classrooms, specialEdReduction]);
+
+  const handleToggleAnalysis = () => {
+    const next = !showAnalysis;
+    setShowAnalysis(next);
+    if (!next) return;
+    setTimeout(() => {
+      analysisRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 0);
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
@@ -514,10 +527,18 @@ const App: React.FC = () => {
                         {isAutoAssigning ? '분반 중...' : '자동 분반 실행'}
                     </button>
                     <button
-                        onClick={downloadResult}
-                        className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm font-medium transition-colors shadow-md"
+                       onClick={downloadResult}
+                       className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm font-medium transition-colors shadow-md"
                     >
                         <Download size={16} /> 결과 다운로드
+                    </button>
+                    <button
+                        onClick={handleToggleAnalysis}
+                        className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 text-sm font-medium transition-colors"
+                        title="분반 분석 패널을 열거나 숨깁니다"
+                    >
+                        <Info size={16} />
+                        {showAnalysis ? '분석 숨기기' : '분석 보기'}
                     </button>
                     <button 
                         onClick={() => { setStudents([]); }}
@@ -562,8 +583,8 @@ const App: React.FC = () => {
             </DragOverlay>
         </DndContext>
 
-        {students.length > 0 && assignmentAnalysis && (
-            <div className="max-w-7xl mx-auto mt-6 space-y-4">
+        {students.length > 0 && assignmentAnalysis && showAnalysis && (
+            <div ref={analysisRef} className="max-w-7xl mx-auto mt-6 space-y-4">
                 <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
                     <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between mb-3">
                         <div>
@@ -597,6 +618,43 @@ const App: React.FC = () => {
                                 )}
                             </div>
                         ))}
+                    </div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
+                    <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-2">
+                            <Info size={16} className="text-indigo-500" />
+                            <h4 className="font-semibold text-slate-800 text-sm">그래프 요약</h4>
+                        </div>
+                        <span className="text-[11px] text-slate-500">막대 길이: 유효총원 기준</span>
+                    </div>
+                    <div className="space-y-2">
+                        {assignmentAnalysis.perClass
+                          .slice()
+                          .sort((a, b) => b.effectiveLoad - a.effectiveLoad)
+                          .map((cls) => {
+                            const width = Math.max(5, Math.round((cls.effectiveLoad / assignmentAnalysis.maxEffectiveLoad) * 100));
+                            return (
+                              <div key={cls.id} className="space-y-1">
+                                <div className="flex items-center justify-between text-xs text-slate-600">
+                                  <span className="font-medium text-slate-800">{cls.name}</span>
+                                  <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명 / 실총원 {cls.activeCount}명</span>
+                                </div>
+                                <div className="h-3 bg-slate-100 rounded-full overflow-hidden">
+                                  <div
+                                    className="h-full bg-gradient-to-r from-indigo-500 to-violet-500"
+                                    style={{ width: `${width}%` }}
+                                  />
+                                </div>
+                                <div className="flex gap-2 text-[11px] text-slate-500">
+                                  <span className="text-rose-600">도움 {cls.specialEdCount}</span>
+                                  <span className="text-blue-600">남 {cls.male}</span>
+                                  <span className="text-pink-600">여 {cls.female}</span>
+                                </div>
+                              </div>
+                            );
+                          })}
                     </div>
                 </div>
 
