@@ -1,6 +1,7 @@
 import { Student, Classroom, StudentCategory, Gender, AcademicLevel } from './types';
 import { v4 as uuidv4 } from 'uuid';
 import { KOREAN_CLASS_LABELS, EXCLUDED_CATEGORIES } from './constants';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 
 // --- Mock Data Generator ---
 
@@ -340,4 +341,87 @@ export const parseCSV = async (file: File): Promise<Student[]> => {
     reader.onerror = (e) => reject(e);
     reader.readAsText(file);
   });
+};
+
+// --- Gemini API Assignment ---
+
+export const autoAssignStudentsWithGemini = async (
+  students: Student[],
+  classrooms: Classroom[],
+  specialEdReduction: number = 2,
+  apiKey: string,
+  model: string = 'gemini-2.0-flash-exp'
+): Promise<Student[]> => {
+  if (!apiKey) {
+    throw new Error('Gemini API 키가 설정되지 않았습니다.');
+  }
+
+  if (classrooms.length === 0) return students;
+
+  const genAI = new GoogleGenerativeAI(apiKey);
+  const geminiModel = genAI.getGenerativeModel({ model });
+
+  // Prepare student data for AI
+  const studentData = students.map(s => ({
+    id: s.id,
+    name: s.name,
+    gender: s.gender,
+    level: s.level,
+    category: s.category,
+    currentClass: s.currentClass,
+  }));
+
+  const classData = classrooms.map(c => ({
+    id: c.id,
+    name: c.name,
+  }));
+
+  const prompt = `You are an expert class assignment algorithm. Assign ${students.length} students to ${classrooms.length} classes optimally.
+
+Rules:
+1. Balance gender distribution across classes
+2. Balance academic levels (A, B, C) across classes
+3. Students with the same given name (ignoring surname/first character) should NOT be in the same class
+4. Distribute students from the same current class evenly across new classes
+5. Special education students (category: "도움반") count as ${specialEdReduction} regular students for load balancing
+6. Categories to distribute evenly: "학습부진", "가정환경", "급우관계", "적응문제"
+7. Excluded categories (do NOT count in load): "전출", "유예", "면제", "유급"
+8. Twin students ("쌍둥이") should be in DIFFERENT classes
+
+Students:
+${JSON.stringify(studentData, null, 2)}
+
+Classes:
+${JSON.stringify(classData, null, 2)}
+
+Respond with ONLY a JSON array where each element is {studentId: string, assignedClassId: string}.
+Example: [{"studentId": "abc-123", "assignedClassId": "class-1"}, ...]`;
+
+  try {
+    const result = await geminiModel.generateContent(prompt);
+    const response = await result.response;
+    const text = response.text();
+
+    // Extract JSON from response
+    const jsonMatch = text.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) {
+      throw new Error('Gemini API가 올바른 형식을 반환하지 않았습니다.');
+    }
+
+    const assignments: Array<{ studentId: string; assignedClassId: string }> = JSON.parse(jsonMatch[0]);
+
+    // Apply assignments
+    const assignedStudents = students.map(student => {
+      const assignment = assignments.find(a => a.studentId === student.id);
+      return {
+        ...student,
+        assignedClassId: assignment ? assignment.assignedClassId : null,
+      };
+    });
+
+    return assignedStudents;
+  } catch (error) {
+    console.error('Gemini API Error:', error);
+    throw new Error(`Gemini API 오류: ${error instanceof Error ? error.message : '알 수 없는 오류'}`);
+  }
 };

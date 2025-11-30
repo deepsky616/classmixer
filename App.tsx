@@ -1,9 +1,9 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { DndContext, DragOverlay, DragEndEvent, useSensor, useSensors, MouseSensor, TouchSensor } from '@dnd-kit/core';
-import { Upload, Shuffle, RefreshCw, Download, FileSpreadsheet, Info, Settings, Heart } from 'lucide-react';
+import { Upload, Shuffle, RefreshCw, Download, FileSpreadsheet, Info, Settings, Heart, Key, X } from 'lucide-react';
 
 import { Student, Classroom } from './types';
-import { generateMockStudents, generateClassrooms, autoAssignStudents, parseCSV } from './utils';
+import { generateMockStudents, generateClassrooms, autoAssignStudents, autoAssignStudentsWithGemini, parseCSV } from './utils';
 import { TOTAL_CLASSES, TOTAL_STUDENTS_MOCK } from './constants';
 import { ClassColumn } from './components/ClassColumn';
 import { StudentCard } from './components/StudentCard';
@@ -15,7 +15,19 @@ const App: React.FC = () => {
   const [classCount, setClassCount] = useState<number>(TOTAL_CLASSES);
   const [specialEdReduction, setSpecialEdReduction] = useState<number>(2);
   const [highlightDuplicates, setHighlightDuplicates] = useState<boolean>(true);
+  const [geminiApiKey, setGeminiApiKey] = useState<string>('');
+  const [geminiModel, setGeminiModel] = useState<'gemini-2.0-flash-exp' | 'gemini-2.5-flash'>('gemini-2.0-flash-exp');
+  const [showApiKeyModal, setShowApiKeyModal] = useState<boolean>(false);
+  const [tempApiKey, setTempApiKey] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Load API key from localStorage on mount
+  useEffect(() => {
+    const savedApiKey = localStorage.getItem('gemini_api_key');
+    const savedModel = localStorage.getItem('gemini_model');
+    if (savedApiKey) setGeminiApiKey(savedApiKey);
+    if (savedModel) setGeminiModel(savedModel as 'gemini-2.0-flash-exp' | 'gemini-2.5-flash');
+  }, []);
 
   // DnD Sensors
   const sensors = useSensors(
@@ -60,13 +72,34 @@ const App: React.FC = () => {
     setClassrooms(initialClasses);
   };
 
-  const handleAutoAssign = () => {
+  const handleAutoAssign = async () => {
     if (students.length === 0 || classrooms.length === 0) {
         alert("학생 데이터와 학급 정보가 필요합니다.");
         return;
     }
-    const assigned = autoAssignStudents(students, classrooms, specialEdReduction);
-    setStudents(assigned);
+
+    try {
+      let assigned: Student[];
+
+      if (geminiApiKey) {
+        // Use Gemini API if key is available
+        assigned = await autoAssignStudentsWithGemini(
+          students,
+          classrooms,
+          specialEdReduction,
+          geminiApiKey,
+          geminiModel
+        );
+      } else {
+        // Fallback to local algorithm
+        assigned = autoAssignStudents(students, classrooms, specialEdReduction);
+      }
+
+      setStudents(assigned);
+    } catch (error) {
+      console.error('Auto-assign error:', error);
+      alert(error instanceof Error ? error.message : '자동 분반 중 오류가 발생했습니다.');
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -158,6 +191,19 @@ const App: React.FC = () => {
     }
   };
 
+  const handleSaveApiKey = () => {
+    localStorage.setItem('gemini_api_key', tempApiKey);
+    setGeminiApiKey(tempApiKey);
+    setShowApiKeyModal(false);
+    setTempApiKey('');
+  };
+
+  const handleModelChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const model = e.target.value as 'gemini-2.0-flash-exp' | 'gemini-2.5-flash';
+    setGeminiModel(model);
+    localStorage.setItem('gemini_model', model);
+  };
+
   const activeStudent = activeId ? students.find(s => s.id === activeId) : null;
   
   // Logic to determine if the dragging student is a duplicate in their current class
@@ -191,15 +237,32 @@ const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
+            {/* Gemini API Settings Button */}
+            <button
+              onClick={() => {
+                setTempApiKey(geminiApiKey);
+                setShowApiKeyModal(true);
+              }}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border transition-colors ${
+                geminiApiKey
+                  ? 'bg-green-50 border-green-200 text-green-700 hover:bg-green-100'
+                  : 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
+              }`}
+              title="Gemini API 설정"
+            >
+              <Key size={14} />
+              <span className="text-xs font-medium">{geminiApiKey ? 'API 연결됨' : 'API 설정'}</span>
+            </button>
+
             {/* Class Count Control */}
              <div className="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 mr-2">
                 <Settings size={14} className="text-slate-500" />
                 <span className="text-xs font-medium text-slate-600">진급 반 수:</span>
-                <input 
-                    type="number" 
-                    min="1" 
+                <input
+                    type="number"
+                    min="1"
                     max="30"
-                    value={classCount || ''} 
+                    value={classCount || ''}
                     onChange={handleClassCountChange}
                     onBlur={handleClassCountBlur}
                     className="w-12 text-sm text-center bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -415,6 +478,84 @@ const App: React.FC = () => {
             </div>
         )}
       </main>
+
+      {/* Gemini API Settings Modal */}
+      {showApiKeyModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                <Key size={20} className="text-indigo-600" />
+                Gemini API 설정
+              </h3>
+              <button
+                onClick={() => setShowApiKeyModal(false)}
+                className="text-slate-400 hover:text-slate-600 transition-colors"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  API Key
+                </label>
+                <input
+                  type="password"
+                  value={tempApiKey}
+                  onChange={(e) => setTempApiKey(e.target.value)}
+                  placeholder="AIza..."
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+                />
+                <p className="text-xs text-slate-500 mt-1">
+                  <a
+                    href="https://aistudio.google.com/app/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-indigo-600 hover:underline"
+                  >
+                    Google AI Studio
+                  </a>
+                  에서 API 키를 발급받으세요.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  모델 선택
+                </label>
+                <select
+                  value={geminiModel}
+                  onChange={handleModelChange}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+                >
+                  <option value="gemini-2.0-flash-exp">Gemini 2.0 Flash (Experimental)</option>
+                  <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+                </select>
+                <p className="text-xs text-slate-500 mt-1">
+                  분반 알고리즘에 사용할 Gemini 모델을 선택하세요.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                onClick={() => setShowApiKeyModal(false)}
+                className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition-colors text-sm font-medium"
+              >
+                취소
+              </button>
+              <button
+                onClick={handleSaveApiKey}
+                className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors text-sm font-medium"
+              >
+                저장
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="bg-white border-t border-slate-200 py-4">
