@@ -24,10 +24,9 @@ const App: React.FC = () => {
   const [isAutoAssigning, setIsAutoAssigning] = useState<boolean>(false);
   const [assignProgress, setAssignProgress] = useState<{ step: string; progress: number } | null>(null);
   const [showAnalysis, setShowAnalysis] = useState<boolean>(false);
-  const [showInstructions, setShowInstructions] = useState<boolean>(false);
+  const [showInstructionsModal, setShowInstructionsModal] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const analysisRef = useRef<HTMLDivElement | null>(null);
-  const instructionsRef = useRef<HTMLDivElement | null>(null);
 
   // Load API key from localStorage on mount
   useEffect(() => {
@@ -438,15 +437,6 @@ const App: React.FC = () => {
     }, 0);
   };
 
-  const handleToggleInstructions = () => {
-    const next = !showInstructions;
-    setShowInstructions(next);
-    if (!next) return;
-    setTimeout(() => {
-      instructionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 0);
-  };
-
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       
@@ -479,6 +469,15 @@ const App: React.FC = () => {
             >
               <Key size={14} />
               <span className="text-xs font-medium">{geminiApiKey ? 'API 연결됨' : 'API 설정'}</span>
+            </button>
+
+            <button
+              onClick={() => setShowInstructionsModal(true)}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg border bg-white border-slate-200 hover:bg-slate-50 text-slate-700 transition-colors"
+              title="사용 방법 안내 열기"
+            >
+              <Info size={14} />
+              <span className="text-xs font-medium">사용법</span>
             </button>
 
             {/* Class Count Control */}
@@ -573,14 +572,6 @@ const App: React.FC = () => {
                         className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm font-medium transition-colors shadow-md"
                     >
                         <Download size={16} /> 결과 다운로드
-                    </button>
-                    <button
-                        onClick={handleToggleInstructions}
-                        className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 text-sm font-medium transition-colors"
-                        title="사용 방법 안내를 열거나 숨깁니다"
-                    >
-                        <Info size={16} />
-                        {showInstructions ? '사용법 숨기기' : '사용법 보기'}
                     </button>
                     <button
                         onClick={handleToggleAnalysis}
@@ -734,7 +725,7 @@ const App: React.FC = () => {
             </div>
         )}
 
-        {students.length === 0 && !showInstructions && (
+        {students.length === 0 && (
             <div className="max-w-3xl mx-auto mt-12 text-center space-y-4">
                 <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto text-indigo-400">
                     <Upload size={36} />
@@ -742,109 +733,107 @@ const App: React.FC = () => {
                 <div>
                     <h3 className="text-2xl font-bold text-slate-800 mb-2">분반 데이터를 불러와주세요</h3>
                     <p className="text-slate-500 max-w-md mx-auto">
-                        CSV 업로드나 예시 데이터 생성 후, 상단의 <strong>사용법 보기</strong> 버튼을 눌러 단계별 안내를 확인하세요.
+                        CSV 업로드나 예시 데이터 생성 후, 상단의 <strong>사용법</strong> 버튼을 눌러 단계별 안내를 확인하세요.
                     </p>
                 </div>
             </div>
         )}
 
-        {students.length === 0 && showInstructions && (
-            <div ref={instructionsRef} className="max-w-4xl mx-auto mt-12 space-y-8">
-                <div className="text-center space-y-4">
-                    <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto text-indigo-400">
-                        <Upload size={36} />
+        {showInstructionsModal && (
+            <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+              <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xl font-bold text-slate-800">📚 ClassMixer 사용 방법</h3>
+                    <p className="text-sm text-slate-500">자동 분반부터 결과 다운로드까지 단계별로 따라하세요.</p>
+                  </div>
+                  <button
+                    onClick={() => setShowInstructionsModal(false)}
+                    className="text-slate-400 hover:text-slate-600"
+                    aria-label="사용법 닫기"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-4">
+                    {/* Step 1 */}
+                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                        <div className="flex items-start gap-3">
+                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">1</div>
+                            <div className="flex-1">
+                                <h5 className="font-semibold text-slate-800 mb-1">학생 데이터 준비</h5>
+                                <p className="text-xs text-slate-600 mb-2"><strong>'CSV 업로드'</strong>로 실제 명단을 불러오거나, <strong>'예시 데이터 생성'</strong>으로 테스트하세요.</p>
+                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 CSV 양식이 필요하면 우측 상단 또는 하단의 '양식 받기'를 눌러 다운로드하세요.</p>
+                            </div>
+                        </div>
                     </div>
-                    <div>
-                        <h3 className="text-2xl font-bold text-slate-800 mb-2">분반 데이터를 불러와주세요</h3>
-                        <p className="text-slate-500 max-w-md mx-auto">
-                            CSV 파일을 업로드하거나 테스트를 위해 예시 데이터를 생성하여 분반 작업을 시작하세요.
-                        </p>
+
+                    {/* Step 2 */}
+                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                        <div className="flex items-start gap-3">
+                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">2</div>
+                            <div className="flex-1">
+                                <h5 className="font-semibold text-slate-800 mb-1">설정</h5>
+                                <p className="text-xs text-slate-600 mb-2">우측 상단에서 <strong>'진급 반 수'</strong>, <strong>'도움반 감축'</strong>을 설정하고 필요하면 <strong>'API 설정'</strong>으로 Gemini 키를 입력하세요.</p>
+                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">
+                                  💡 <a className="text-indigo-600 underline" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> → “API Keys”에서 키를 발급해 붙여넣으면 AI 분반을 사용할 수 있습니다.
+                                </p>
+                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 감축값만큼 도움반이 있는 반의 총학생수가 줄어들어 다른 반으로 이동됩니다.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Step 3 */}
+                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                        <div className="flex items-start gap-3">
+                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">3</div>
+                            <div className="flex-1">
+                                <h5 className="font-semibold text-slate-800 mb-1">자동 분반 실행</h5>
+                                <p className="text-xs text-slate-600 mb-2"><strong>'자동 분반 실행'</strong>을 누르면 이전 반 분산, 성별/학력, 도움반 감축, 동명이인을 고려해 배정합니다.</p>
+                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 도움반은 최대한 다른 반으로 나눠서 총학생수도 감축합니다.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Step 4 */}
+                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                        <div className="flex items-start gap-3">
+                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">4</div>
+                            <div className="flex-1">
+                                <h5 className="font-semibold text-slate-800 mb-1">분석 확인</h5>
+                                <p className="text-xs text-slate-600 mb-2"><strong>'분석 보기'</strong> 버튼으로 유효 총학생수/도움반/성비/비고/동명이인을 그래프와 리스트로 확인하세요.</p>
+                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 필요하면 그래프 아래 추천사항을 참고해 수동 이동하세요.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Step 5 */}
+                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                        <div className="flex items-start gap-3">
+                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">5</div>
+                            <div className="flex-1">
+                                <h5 className="font-semibold text-slate-800 mb-1">수동 조정</h5>
+                                <p className="text-xs text-slate-600 mb-2">학생 카드를 드래그해 반을 옮기며, 동명이인 강조를 참고하세요.</p>
+                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 반 상단과 분석 패널의 수치를 보며 균형을 맞출 수 있습니다.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Step 6 */}
+                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+                        <div className="flex items-start gap-3">
+                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">6</div>
+                            <div className="flex-1">
+                                <h5 className="font-semibold text-slate-800 mb-1">결과 다운로드</h5>
+                                <p className="text-xs text-slate-600 mb-2">분반이 만족스러우면 <strong>'결과 다운로드'</strong>로 진급 학년/반/번호 CSV를 저장합니다.</p>
+                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 분석 후 문제 없을 때 다운로드하면 최종 결과를 바로 공유할 수 있습니다.</p>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
-                {/* 사용 방법 안내 */}
-                <div className="bg-gradient-to-br from-indigo-50 to-violet-50 p-6 rounded-2xl border border-indigo-100">
-                    <h4 className="text-lg font-bold text-slate-800 mb-4 text-center">📚 ClassMixer 사용 방법</h4>
-
-                    <div className="grid md:grid-cols-2 gap-4">
-                        {/* Step 1 */}
-                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                            <div className="flex items-start gap-3">
-                                <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">1</div>
-                                <div className="flex-1">
-                                    <h5 className="font-semibold text-slate-800 mb-1">학생 데이터 준비</h5>
-                                    <p className="text-xs text-slate-600 mb-2"><strong>'CSV 업로드'</strong>로 실제 명단을 불러오거나, <strong>'예시 데이터 생성'</strong>으로 테스트하세요.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 CSV 양식이 필요하면 우측 상단 또는 하단의 '양식 받기'를 눌러 다운로드하세요.</p>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Step 2 */}
-                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                            <div className="flex items-start gap-3">
-                                <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">2</div>
-                                <div className="flex-1">
-                                    <h5 className="font-semibold text-slate-800 mb-1">설정</h5>
-                                    <p className="text-xs text-slate-600 mb-2">우측 상단에서 <strong>'진급 반 수'</strong>, <strong>'도움반 감축'</strong>을 설정하고 필요하면 <strong>'API 설정'</strong>으로 Gemini 키를 입력하세요.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">
-                                      💡 <a className="text-indigo-600 underline" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> → “API Keys”에서 키를 발급해 붙여넣으면 AI 분반을 사용할 수 있습니다.
-                                    </p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 감축값만큼 도움반이 있는 반의 총학생수가 줄어들어 다른 반으로 이동됩니다.</p>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Step 3 */}
-                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                            <div className="flex items-start gap-3">
-                                <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">3</div>
-                                <div className="flex-1">
-                                    <h5 className="font-semibold text-slate-800 mb-1">자동 분반 실행</h5>
-                                    <p className="text-xs text-slate-600 mb-2"><strong>'자동 분반 실행'</strong>을 누르면 이전 반 분산, 성별/학력, 도움반 감축, 동명이인을 고려해 배정합니다.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 도움반은 최대한 다른 반으로 나눠서 총학생수도 감축합니다.</p>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Step 4 */}
-                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                            <div className="flex items-start gap-3">
-                                <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">4</div>
-                                <div className="flex-1">
-                                    <h5 className="font-semibold text-slate-800 mb-1">분석 확인</h5>
-                                    <p className="text-xs text-slate-600 mb-2"><strong>'분석 보기'</strong> 버튼으로 유효 총학생수/도움반/성비/비고/동명이인을 그래프와 리스트로 확인하세요.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 필요하면 그래프 아래 추천사항을 참고해 수동 이동하세요.</p>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Step 5 */}
-                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                            <div className="flex items-start gap-3">
-                                <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">5</div>
-                                <div className="flex-1">
-                                    <h5 className="font-semibold text-slate-800 mb-1">수동 조정</h5>
-                                    <p className="text-xs text-slate-600 mb-2">학생 카드를 드래그해 반을 옮기며, 동명이인 강조를 참고하세요.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 반 상단과 분석 패널의 수치를 보며 균형을 맞출 수 있습니다.</p>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Step 6 */}
-                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                            <div className="flex items-start gap-3">
-                                <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">6</div>
-                                <div className="flex-1">
-                                    <h5 className="font-semibold text-slate-800 mb-1">결과 다운로드</h5>
-                                    <p className="text-xs text-slate-600 mb-2">분반이 만족스러우면 <strong>'결과 다운로드'</strong>로 진급 학년/반/번호 CSV를 저장합니다.</p>
-                                    <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 분석 후 문제 없을 때 다운로드하면 최종 결과를 바로 공유할 수 있습니다.</p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm text-left max-w-2xl mx-auto">
+                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm text-left">
                     <h4 className="text-sm font-semibold text-slate-700 flex items-center gap-2 mb-3">
                         <Info size={14} className="text-indigo-500"/>
                         CSV 파일 형식 안내
@@ -866,6 +855,7 @@ const App: React.FC = () => {
                         </button>
                     </div>
                 </div>
+              </div>
             </div>
         )}
       </main>
