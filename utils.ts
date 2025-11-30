@@ -154,7 +154,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
 
   // --- Helper to Select Best Class ---
   const selectBestClass = (student: Student, candidateIds: string[] = classIds, prioritizeBalance: boolean = false): string => {
-      // 1. Filter out collisions
+      // 0. Filter out name collisions first
       let safeCandidates = candidateIds.filter(id => !hasNameCollision(id, student.name));
 
       // If all preferred candidates have collision, look at the REST of the classes
@@ -168,23 +168,15 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           safeCandidates = candidateIds;
       }
 
-      // HIGHEST PRIORITY: Effective Load (with special ed reduction) - ensure balanced total count first
-      let minLoad = Infinity;
-      safeCandidates.forEach(id => {
-          const l = getEffectiveLoad(id);
-          if (l < minLoad) minLoad = l;
-      });
-      const bestLoadCandidates = safeCandidates.filter(id => getEffectiveLoad(id) === minLoad);
-
-      // Priority 2: Origin Count - distribute students from same previous class evenly
+      // PRIORITY 1: Origin Count - distribute students from same previous class evenly (MOST IMPORTANT)
       let minOrigin = Infinity;
-      bestLoadCandidates.forEach(id => {
+      safeCandidates.forEach(id => {
           const o = getOriginCount(id, student.currentClass);
           if (o < minOrigin) minOrigin = o;
       });
-      const bestOriginCandidates = bestLoadCandidates.filter(id => getOriginCount(id, student.currentClass) === minOrigin);
+      const bestOriginCandidates = safeCandidates.filter(id => getOriginCount(id, student.currentClass) === minOrigin);
 
-      // Priority 3: Gender Balance (if prioritizeBalance is enabled)
+      // Priority 2: Gender Balance within same origin class
       let genderBalancedCandidates = bestOriginCandidates;
       if (prioritizeBalance && !EXCLUDED_CATEGORIES.includes(student.category)) {
           const studentGender = student.gender as 'M' | 'F';
@@ -196,7 +188,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           genderBalancedCandidates = bestOriginCandidates.filter(id => classState[id].genderCount[studentGender] === minGenderCount);
       }
 
-      // Priority 4: Academic Level Balance (if prioritizeBalance is enabled)
+      // Priority 3: Academic Level Balance
       let levelBalancedCandidates = genderBalancedCandidates;
       if (prioritizeBalance && !EXCLUDED_CATEGORIES.includes(student.category)) {
           const studentLevel = student.level as 'A' | 'B' | 'C';
@@ -208,7 +200,26 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           levelBalancedCandidates = genderBalancedCandidates.filter(id => classState[id].levelCount[studentLevel] === minLevelCount);
       }
 
-      return levelBalancedCandidates[Math.floor(Math.random() * levelBalancedCandidates.length)];
+      // Priority 4: Special Remarks Balance (non-special ed remarks)
+      let remarksBalancedCandidates = levelBalancedCandidates;
+      if (prioritizeBalance) {
+          let minRemarks = Infinity;
+          levelBalancedCandidates.forEach(id => {
+              const rCount = classState[id].specialRemarksTotal;
+              if (rCount < minRemarks) minRemarks = rCount;
+          });
+          remarksBalancedCandidates = levelBalancedCandidates.filter(id => classState[id].specialRemarksTotal === minRemarks);
+      }
+
+      // Priority 5: Effective Load (with special ed reduction) - applied LAST to adjust for special ed
+      let minLoad = Infinity;
+      remarksBalancedCandidates.forEach(id => {
+          const l = getEffectiveLoad(id);
+          if (l < minLoad) minLoad = l;
+      });
+      const bestLoadCandidates = remarksBalancedCandidates.filter(id => getEffectiveLoad(id) === minLoad);
+
+      return bestLoadCandidates[Math.floor(Math.random() * bestLoadCandidates.length)];
   };
 
 
@@ -434,36 +445,39 @@ export const autoAssignStudentsWithGemini = async (
 
   const prompt = `You are an expert class assignment algorithm. Assign ${students.length} students to ${classrooms.length} classes optimally.
 
-CRITICAL BALANCING REQUIREMENTS (in order of priority):
+CRITICAL BALANCING REQUIREMENTS (in strict order of priority):
 
-1. **Total Student Count Balance (HIGHEST PRIORITY)**:
-   - Special education students (category: "도움반") count as ${specialEdReduction} regular students for total class load
-   - Use formula: effectiveLoad = actualStudentCount + (specialEdCount × ${specialEdReduction - 1})
-   - ALL classes MUST have nearly equal effective load (maximum difference ≤ 1 student)
-   - Classes with special ed students should have FEWER total students to maintain balanced workload
-   - Example: If specialEdReduction=2, a class with 1 special ed student and 20 regular students has effectiveLoad of 21 (20 + 1×1)
-
-2. **Previous Class Distribution (CRITICAL - SECOND PRIORITY)**:
-   - THIS IS EXTREMELY IMPORTANT: Students from the same previous class (currentClass) MUST be distributed as evenly as possible
+1. **Previous Class Distribution (HIGHEST PRIORITY - MOST IMPORTANT)**:
+   - THIS IS THE #1 MOST CRITICAL REQUIREMENT: Students from the same previous class (currentClass) MUST be distributed as evenly as possible
    - Each new class should receive approximately EQUAL numbers from each previous class
    - Example: If there are 25 students from previous class "1" and 5 new classes, each new class should get exactly 5 students from class "1"
-   - AVOID: One class getting 1 student from class "1" while another class gets 5 students from class "1"
-   - The variance in origin class distribution should be minimized across all new classes
-   - This is critical to prevent clustering of students from the same previous class
+   - STRICTLY AVOID: One class getting 1 student from class "1" while another class gets 5 students from class "1"
+   - The variance in origin class distribution must be minimized across all new classes
+   - This takes absolute priority over all other requirements
 
-3. **Gender Balance**:
-   - Male and female students should be distributed evenly across all classes
-   - Each class should have approximately the same number of males and females
+2. **Gender Balance within Previous Classes (SECOND PRIORITY)**:
+   - For students from the same previous class, distribute males and females evenly
+   - Each new class should have approximately equal male/female ratios from each previous class
+   - Example: If class "1" has 15 males and 10 females going to 5 new classes, distribute them as evenly as possible
    - Maximum difference in gender count between classes should be ≤ 2 students
 
-4. **Academic Level Balance (A, B, C)**:
-   - A, B, and C level students should be distributed evenly across all classes
-   - Each class should have approximately equal numbers of each level
+3. **Academic Level Balance (THIRD PRIORITY)**:
+   - A, B, and C level students from the same previous class should be distributed evenly
+   - Each new class should have approximately equal numbers of each level
    - This ensures academic diversity and balanced learning environments
 
-5. **Special Categories Distribution**:
+4. **Special Categories Distribution (FOURTH PRIORITY)**:
    - Distribute these categories evenly: "학습부진", "가정환경", "급우관계", "적응문제"
+   - Exclude from this count: "전출", "유예", "면제", "유급", "쌍둥이"
    - No class should have a disproportionate number of students requiring extra support
+
+5. **Special Education Load Reduction (FINAL ADJUSTMENT - FIFTH PRIORITY)**:
+   - Special education students (category: "도움반") count as ${specialEdReduction} regular students for total class load
+   - Use formula: effectiveLoad = actualStudentCount + (specialEdCount × ${specialEdReduction - 1})
+   - After distributing all students evenly by previous class, apply this adjustment
+   - Classes with special ed students should have FEWER total students to maintain balanced workload
+   - Example: If specialEdReduction=2, a class with 1 special ed student and 20 regular students has effectiveLoad of 21 (20 + 1×1)
+   - This is the final balancing step after all other distributions are complete
 
 6. **Name Collision Prevention**:
    - Students with the same given name (ignoring surname/first character) should NOT be in the same class
