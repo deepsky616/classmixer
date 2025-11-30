@@ -21,6 +21,7 @@ const App: React.FC = () => {
   const [tempApiKey, setTempApiKey] = useState<string>('');
   const [isTestingApi, setIsTestingApi] = useState<boolean>(false);
   const [apiTestResult, setApiTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [isAutoAssigning, setIsAutoAssigning] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Load API key from localStorage on mount
@@ -80,10 +81,18 @@ const App: React.FC = () => {
         return;
     }
 
+    setIsAutoAssigning(true);
+    console.log('🚀 Starting auto-assign...');
+    console.log('📊 Students:', students.length);
+    console.log('🏫 Classrooms:', classrooms.length);
+    console.log('🔑 API Key present:', !!geminiApiKey);
+    console.log('🤖 Model:', geminiModel);
+
     try {
       let assigned: Student[];
 
       if (geminiApiKey) {
+        console.log('🌟 Using Gemini API for assignment...');
         // Use Gemini API if key is available
         assigned = await autoAssignStudentsWithGemini(
           students,
@@ -92,15 +101,28 @@ const App: React.FC = () => {
           geminiApiKey,
           geminiModel
         );
+        console.log('✅ Gemini API assignment completed');
       } else {
+        console.log('🔧 Using local algorithm for assignment...');
         // Fallback to local algorithm
         assigned = autoAssignStudents(students, classrooms, specialEdReduction);
+        console.log('✅ Local assignment completed');
       }
 
+      console.log('📝 Assigned students:', assigned.length);
       setStudents(assigned);
+      alert('자동 분반이 완료되었습니다!');
     } catch (error) {
-      console.error('Auto-assign error:', error);
+      console.error('❌ Auto-assign error:', error);
+      console.error('Error details:', {
+        message: error instanceof Error ? error.message : 'Unknown error',
+        stack: error instanceof Error ? error.stack : undefined,
+        fullError: error
+      });
       alert(error instanceof Error ? error.message : '자동 분반 중 오류가 발생했습니다.');
+    } finally {
+      setIsAutoAssigning(false);
+      console.log('🏁 Auto-assign process finished');
     }
   };
 
@@ -378,11 +400,17 @@ const App: React.FC = () => {
                      <div className="text-sm text-slate-500 mr-4 font-medium hidden sm:block">
                         총 학생: <span className="text-slate-900">{students.length}명</span>
                      </div>
-                     <button 
+                     <button
                         onClick={handleAutoAssign}
-                        className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-medium transition-colors shadow-md active:transform active:scale-95"
+                        disabled={isAutoAssigning}
+                        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-md ${
+                          isAutoAssigning
+                            ? 'bg-slate-400 cursor-not-allowed'
+                            : 'bg-indigo-600 text-white hover:bg-indigo-700 active:transform active:scale-95'
+                        }`}
                     >
-                        <Shuffle size={16} /> 자동 분반 실행
+                        <Shuffle size={16} className={isAutoAssigning ? 'animate-spin' : ''} />
+                        {isAutoAssigning ? '분반 중...' : '자동 분반 실행'}
                     </button>
                     <button
                         onClick={downloadResult}
