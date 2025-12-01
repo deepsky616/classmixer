@@ -25,6 +25,7 @@ const App: React.FC = () => {
   const [assignProgress, setAssignProgress] = useState<{ step: string; progress: number } | null>(null);
   const [showAnalysis, setShowAnalysis] = useState<boolean>(false);
   const [showInstructionsModal, setShowInstructionsModal] = useState<boolean>(false);
+  const [apiValidated, setApiValidated] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const analysisRef = useRef<HTMLDivElement | null>(null);
 
@@ -32,7 +33,10 @@ const App: React.FC = () => {
   useEffect(() => {
     const savedApiKey = localStorage.getItem('gemini_api_key');
     const savedModel = localStorage.getItem('gemini_model');
-    if (savedApiKey) setGeminiApiKey(savedApiKey);
+    if (savedApiKey) {
+      setGeminiApiKey(savedApiKey);
+      setApiValidated(true); // assume previously saved key was tested
+    }
     if (savedModel) setGeminiModel(savedModel as 'gemini-2.0-flash-exp' | 'gemini-2.5-flash');
   }, []);
 
@@ -82,6 +86,11 @@ const App: React.FC = () => {
   const handleAutoAssign = async () => {
     if (students.length === 0 || classrooms.length === 0) {
         alert("학생 데이터와 학급 정보가 필요합니다.");
+        return;
+    }
+    if (!geminiApiKey || !apiValidated) {
+        alert('Gemini API 키를 입력하고 "테스트 후 저장"으로 정상 작동을 확인한 뒤 자동 분반을 실행하세요.');
+        setShowApiKeyModal(true);
         return;
     }
 
@@ -271,6 +280,7 @@ const App: React.FC = () => {
         localStorage.setItem('gemini_api_key', tempApiKey);
         localStorage.setItem('gemini_model', geminiModel);
         setGeminiApiKey(tempApiKey);
+        setApiValidated(true);
         setApiTestResult({ success: true, message: 'API 키가 정상적으로 작동합니다!' });
 
         // Close modal after 1.5 seconds
@@ -294,6 +304,7 @@ const App: React.FC = () => {
         errorMessage = '네트워크 오류가 발생했습니다.';
       }
 
+      setApiValidated(false);
       setApiTestResult({ success: false, message: errorMessage });
     } finally {
       setIsTestingApi(false);
