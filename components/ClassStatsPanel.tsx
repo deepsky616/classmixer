@@ -5,9 +5,10 @@ import { CATEGORY_CONFIG, EXCLUDED_CATEGORIES } from '../constants';
 
 interface Props {
   students: Student[];
+  specialEdReduction?: number;
 }
 
-export const ClassStatsPanel: React.FC<Props> = ({ students }) => {
+export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction = 0 }) => {
   const stats = useMemo(() => {
     // Active students are those NOT in the excluded categories
     const active = students.filter(s => !EXCLUDED_CATEGORIES.includes(s.category));
@@ -49,8 +50,11 @@ export const ClassStatsPanel: React.FC<Props> = ({ students }) => {
         };
     });
 
+    const specialEdCount = active.filter(s => s.category === StudentCategory.SpecialEd).length;
+    const effectiveTotal = active.length + specialEdCount * Math.max(0, specialEdReduction);
     return {
       total: active.length,
+      effectiveTotal,
       male: active.filter(s => s.gender === 'M').length,
       female: active.filter(s => s.gender === 'F').length,
       excludedCount: excluded.length,
@@ -58,7 +62,7 @@ export const ClassStatsPanel: React.FC<Props> = ({ students }) => {
       levels,
       originStats
     };
-  }, [students]);
+  }, [students, specialEdReduction]);
 
   const specialCategories = [
     StudentCategory.SpecialEd,
@@ -79,11 +83,11 @@ export const ClassStatsPanel: React.FC<Props> = ({ students }) => {
       <div className="grid grid-cols-3 gap-1.5 text-center">
         <div className="bg-white p-1 rounded border border-gray-200 shadow-sm flex flex-col justify-center">
             <div className="text-[10px] text-gray-500 flex items-center justify-center gap-1">
-                <Users size={10} /> 총학생수
+                <Users size={10} /> 유효총학생수
             </div>
             <div className="font-bold text-gray-800 text-sm">
-                {stats.total}
-                {stats.excludedCount > 0 && <span className="text-gray-400 text-[10px] font-normal ml-0.5">({stats.excludedCount})</span>}
+                {stats.effectiveTotal}
+                <span className="text-gray-400 text-[10px] font-normal ml-0.5">(실 {stats.total}{stats.excludedCount > 0 ? `/${stats.excludedCount}` : ''})</span>
             </div>
         </div>
         <div className="bg-blue-50 p-1 rounded border border-blue-100 flex flex-col justify-center">

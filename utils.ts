@@ -824,14 +824,16 @@ Example format:
       const classIds = classrooms.map(c => c.id);
 
       unassigned.forEach(student => {
-        // Find class with minimum load
-        const classCounts = classIds.map(classId => {
-          const count = assignedStudents.filter(s => s.assignedClassId === classId).length;
-          return { classId, count };
+        const classLoads = classIds.map(classId => {
+          const classStudents = assignedStudents.filter(s => s.assignedClassId === classId);
+          const active = classStudents.filter(s => !EXCLUDED_CATEGORIES.includes(s.category));
+          const specialEdCount = active.filter(s => s.category === StudentCategory.SpecialEd).length;
+          const effective = active.length + specialEdCount * Math.max(0, specialEdReduction);
+          return { classId, effective };
         });
 
-        classCounts.sort((a, b) => a.count - b.count);
-        const targetClassId = classCounts[0].classId;
+        classLoads.sort((a, b) => a.effective - b.effective);
+        const targetClassId = classLoads[0].classId;
 
         student.assignedClassId = targetClassId;
         console.log(`  ✓ Assigned ${student.name} to ${targetClassId}`);
