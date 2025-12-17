@@ -159,7 +159,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
 
 
   // --- Helper to Select Best Class with NEW priority order ---
-  const selectBestClass = (student: Student, candidateIds: string[] = classIds, prioritizeBalance: boolean = false): string => {
+  const selectBestClass = (student: Student, candidateIds: string[] = classIds): string => {
       // 0. Filter out name collisions first
       let safeCandidates = candidateIds.filter(id => !hasNameCollision(id, student.name));
 
@@ -174,7 +174,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           safeCandidates = candidateIds;
       }
 
-      // PRIORITY 1: Total student count balance (with special ed reduction applied)
+      // PRIORITY 1 (MANDATORY): Total student count balance (with special ed reduction applied)
       // This makes sure classes with 도움반 학생 naturally get fewer 총원
       let minEffective = Infinity;
       safeCandidates.forEach(id => {
@@ -183,9 +183,9 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
       });
       const bestLoadCandidates = safeCandidates.filter(id => getEffectiveLoad(id) === minEffective);
 
-      // Priority 2: Gender Balance
+      // PRIORITY 2 (MANDATORY): Gender Balance - ALWAYS applied for active students
       let genderBalancedCandidates = bestLoadCandidates;
-      if (prioritizeBalance && !EXCLUDED_CATEGORIES.includes(student.category)) {
+      if (!EXCLUDED_CATEGORIES.includes(student.category)) {
           const studentGender = student.gender as 'M' | 'F';
           let minGenderCount = Infinity;
           bestLoadCandidates.forEach(id => {
@@ -195,9 +195,9 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           genderBalancedCandidates = bestLoadCandidates.filter(id => classState[id].genderCount[studentGender] === minGenderCount);
       }
 
-      // Priority 3: Academic Level Balance
+      // PRIORITY 2 (MANDATORY): Academic Level Balance - ALWAYS applied for active students
       let levelBalancedCandidates = genderBalancedCandidates;
-      if (prioritizeBalance && !EXCLUDED_CATEGORIES.includes(student.category)) {
+      if (!EXCLUDED_CATEGORIES.includes(student.category)) {
           const studentLevel = student.level as 'A' | 'B' | 'C';
           let minLevelCount = Infinity;
           genderBalancedCandidates.forEach(id => {
@@ -207,16 +207,14 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           levelBalancedCandidates = genderBalancedCandidates.filter(id => classState[id].levelCount[studentLevel] === minLevelCount);
       }
 
-      // Priority 4: Special Remarks Balance (excluding 쌍둥이/전출/유예/면제/유급)
+      // PRIORITY 3 (MANDATORY): Special Remarks Balance (excluding 쌍둥이/전출/유예/면제/유급)
       let remarksBalancedCandidates = levelBalancedCandidates;
-      if (prioritizeBalance) {
-          let minRemarks = Infinity;
-          levelBalancedCandidates.forEach(id => {
-              const rCount = classState[id].specialRemarksTotal;
-              if (rCount < minRemarks) minRemarks = rCount;
-          });
-          remarksBalancedCandidates = levelBalancedCandidates.filter(id => classState[id].specialRemarksTotal === minRemarks);
-      }
+      let minRemarks = Infinity;
+      levelBalancedCandidates.forEach(id => {
+          const rCount = classState[id].specialRemarksTotal;
+          if (rCount < minRemarks) minRemarks = rCount;
+      });
+      remarksBalancedCandidates = levelBalancedCandidates.filter(id => classState[id].specialRemarksTotal === minRemarks);
 
       // Priority 5 (Tie-breaker): Origin Count - distribute students from same previous class evenly
       let minOrigin = Infinity;
@@ -681,8 +679,8 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
               }
           });
 
-          // Enable balance prioritization for general pool
-          const targetId = selectBestClass(student, candidates, true);
+          // Balance prioritization is now always enabled
+          const targetId = selectBestClass(student, candidates);
           assignToClass(student, targetId, false);
       });
   };
