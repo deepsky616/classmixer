@@ -158,7 +158,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
   };
 
 
-  // --- Helper to Select Best Class with strict special ed reduction enforcement ---
+  // --- Helper to Select Best Class with NEW priority order ---
   const selectBestClass = (student: Student, candidateIds: string[] = classIds, prioritizeBalance: boolean = false): string => {
       // 0. Filter out name collisions first
       let safeCandidates = candidateIds.filter(id => !hasNameCollision(id, student.name));
@@ -174,24 +174,25 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           safeCandidates = candidateIds;
       }
 
-      // PRIORITY 1: Origin Count - distribute students from same previous class evenly (MOST IMPORTANT)
-      let minOrigin = Infinity;
+      // PRIORITY 1: Total student count balance (with special ed reduction applied)
+      // This makes sure classes with 도움반 학생 naturally get fewer 총원
+      let minEffective = Infinity;
       safeCandidates.forEach(id => {
-          const o = getOriginCount(id, student.currentClass);
-          if (o < minOrigin) minOrigin = o;
+          const eff = getEffectiveLoad(id);
+          if (eff < minEffective) minEffective = eff;
       });
-      const bestOriginCandidates = safeCandidates.filter(id => getOriginCount(id, student.currentClass) === minOrigin);
+      const bestLoadCandidates = safeCandidates.filter(id => getEffectiveLoad(id) === minEffective);
 
-      // Priority 2: Gender Balance within same origin class
-      let genderBalancedCandidates = bestOriginCandidates;
+      // Priority 2: Gender Balance
+      let genderBalancedCandidates = bestLoadCandidates;
       if (prioritizeBalance && !EXCLUDED_CATEGORIES.includes(student.category)) {
           const studentGender = student.gender as 'M' | 'F';
           let minGenderCount = Infinity;
-          bestOriginCandidates.forEach(id => {
+          bestLoadCandidates.forEach(id => {
               const gCount = classState[id].genderCount[studentGender];
               if (gCount < minGenderCount) minGenderCount = gCount;
           });
-          genderBalancedCandidates = bestOriginCandidates.filter(id => classState[id].genderCount[studentGender] === minGenderCount);
+          genderBalancedCandidates = bestLoadCandidates.filter(id => classState[id].genderCount[studentGender] === minGenderCount);
       }
 
       // Priority 3: Academic Level Balance
@@ -206,7 +207,7 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           levelBalancedCandidates = genderBalancedCandidates.filter(id => classState[id].levelCount[studentLevel] === minLevelCount);
       }
 
-      // Priority 4: Special Remarks Balance (non-special ed remarks)
+      // Priority 4: Special Remarks Balance (excluding 쌍둥이/전출/유예/면제/유급)
       let remarksBalancedCandidates = levelBalancedCandidates;
       if (prioritizeBalance) {
           let minRemarks = Infinity;
@@ -217,22 +218,21 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
           remarksBalancedCandidates = levelBalancedCandidates.filter(id => classState[id].specialRemarksTotal === minRemarks);
       }
 
-      // Priority 5: Effective load (active + special-ed penalty)
-      // This makes sure classes with 도움반 학생 naturally get fewer 총원
-      let minEffective = Infinity;
+      // Priority 5 (Tie-breaker): Origin Count - distribute students from same previous class evenly
+      let minOrigin = Infinity;
       remarksBalancedCandidates.forEach(id => {
-          const eff = getEffectiveLoad(id);
-          if (eff < minEffective) minEffective = eff;
+          const o = getOriginCount(id, student.currentClass);
+          if (o < minOrigin) minOrigin = o;
       });
-      const bestLoadCandidates = remarksBalancedCandidates.filter(id => getEffectiveLoad(id) === minEffective);
+      const bestOriginCandidates = remarksBalancedCandidates.filter(id => getOriginCount(id, student.currentClass) === minOrigin);
 
       // Final tie-breaker: prefer the class with fewer actual students
       let minCount = Infinity;
-      bestLoadCandidates.forEach(id => {
+      bestOriginCandidates.forEach(id => {
           const count = classState[id].count;
           if (count < minCount) minCount = count;
       });
-      const bestCountCandidates = bestLoadCandidates.filter(id => classState[id].count === minCount);
+      const bestCountCandidates = bestOriginCandidates.filter(id => classState[id].count === minCount);
 
       return bestCountCandidates[Math.floor(Math.random() * bestCountCandidates.length)];
   };
@@ -506,6 +506,103 @@ export const autoAssignStudents = (students: Student[], classrooms: Classroom[],
 
   rebalanceRemarksAwayFromSpecialEd();
 
+  // --- Post-step: Allow -1 student adjustment for classes with high remark count ---
+  const adjustHighRemarkClassCounts = () => {
+      const isRemark = (s: Student) =>
+        !EXCLUDED_CATEGORIES.includes(s.category) &&
+        s.category !== StudentCategory.Normal &&
+        s.category !== StudentCategory.Twin;
+      const getGivenName = (name: string) => (name.length > 1 ? name.substring(1) : name);
+
+      const summarize = () => {
+          const summary: Record<string, {
+              remarkIds: string[];
+              normalIds: string[];
+              givenNames: Set<string>;
+              activeCount: number;
+              remarkCount: number;
+          }> = {};
+          classIds.forEach(id => {
+              summary[id] = { remarkIds: [], normalIds: [], givenNames: new Set(), activeCount: 0, remarkCount: 0 };
+          });
+          workingStudents.forEach(s => {
+              const cid = s.assignedClassId;
+              if (!cid || !summary[cid]) return;
+              if (!EXCLUDED_CATEGORIES.includes(s.category)) {
+                  summary[cid].activeCount += 1;
+                  if (s.category === StudentCategory.Normal) {
+                      summary[cid].normalIds.push(s.id);
+                  }
+              }
+              if (isRemark(s)) {
+                  summary[cid].remarkIds.push(s.id);
+                  summary[cid].remarkCount += 1;
+              }
+              summary[cid].givenNames.add(getGivenName(s.name));
+          });
+          return summary;
+      };
+
+      const current = summarize();
+
+      // Calculate average remark count
+      const totalRemarks = classIds.reduce((sum, id) => sum + current[id].remarkCount, 0);
+      const avgRemarks = totalRemarks / classIds.length;
+
+      // Calculate average active count
+      const totalActive = classIds.reduce((sum, id) => sum + current[id].activeCount, 0);
+      const avgActive = totalActive / classIds.length;
+
+      // Find classes with significantly more remark students than average
+      const highRemarkClasses = classIds
+        .filter(id => {
+            const remarkCount = current[id].remarkCount;
+            const activeCount = current[id].activeCount;
+            // If this class has more remarks than average AND is at or above average student count
+            return remarkCount > avgRemarks && activeCount >= Math.floor(avgActive);
+        })
+        .sort((a, b) => current[b].remarkCount - current[a].remarkCount);
+
+      if (highRemarkClasses.length === 0) return;
+
+      // Find classes with fewer remark students that could accept one more student
+      const lowRemarkClasses = classIds
+        .filter(id => current[id].remarkCount < avgRemarks)
+        .sort((a, b) => current[a].remarkCount - current[b].remarkCount || current[a].activeCount - current[b].activeCount);
+
+      if (lowRemarkClasses.length === 0) return;
+
+      // Try to move one normal (non-remark) student from high-remark class to low-remark class
+      for (const highId of highRemarkClasses) {
+          const normalStudents = current[highId].normalIds
+            .map(id => workingStudents.find(s => s.id === id))
+            .filter(Boolean) as Student[];
+
+          if (normalStudents.length === 0) continue;
+
+          const studentToMove = normalStudents[0];
+
+          // Find a suitable destination
+          let targetDest = '';
+          for (const lowId of lowRemarkClasses) {
+              if (lowId === highId) continue;
+              const given = getGivenName(studentToMove.name);
+              if (!current[lowId].givenNames.has(given)) {
+                  targetDest = lowId;
+                  break;
+              }
+          }
+
+          if (targetDest) {
+              studentToMove.assignedClassId = targetDest;
+              console.log(`📉 Adjusted: Moved normal student from high-remark class ${highId} to ${targetDest}`);
+              break; // Only adjust once to avoid over-compensation
+          }
+      }
+  };
+
+  adjustHighRemarkClassCounts();
+
 
   // --- Step 2: Assign Targeted Specials (Exclude Twin, Transfer, etc) ---
   const targetedCategories = [
@@ -722,48 +819,38 @@ export const autoAssignStudentsWithGemini = async (
 
 CRITICAL BALANCING REQUIREMENTS (in strict order of priority):
 
-1. **Previous Class Distribution (HIGHEST PRIORITY - MOST IMPORTANT)**:
-   - THIS IS THE #1 MOST CRITICAL REQUIREMENT: Students from the same previous class (currentClass) MUST be distributed as evenly as possible
-   - Each new class should receive approximately EQUAL numbers from each previous class
-   - Example: If there are 25 students from previous class "1" and 5 new classes, each new class should get exactly 5 students from class "1"
-   - STRICTLY AVOID: One class getting 1 student from class "1" while another class gets 5 students from class "1"
-   - The variance in origin class distribution must be minimized across all new classes
+1. **Total Student Count Balance (HIGHEST PRIORITY - MOST IMPORTANT)**:
+   - THIS IS THE #1 MOST CRITICAL REQUIREMENT: All classes must have approximately EQUAL total student counts
+   - Special education students ("도움반") reduce their class's effective capacity by ${specialEdReduction} students
+   - Use formula: effectiveLoad = actualStudentCount + (specialEdCount × ${specialEdReduction})
+   - Balance classes by **effectiveLoad** so classes with special ed students end up with ~${specialEdReduction} fewer actual students
+   - Example: If the target is 25 students per class, a class with 1 special ed student should have ~23 actual students
+   - Variance in total student count across classes must be minimized (max difference ≤ 2 students)
    - This takes absolute priority over all other requirements
 
-2. **Gender Balance within Previous Classes (SECOND PRIORITY)**:
-   - For students from the same previous class, distribute males and females evenly
-   - Each new class should have approximately equal male/female ratios from each previous class
-   - Example: If class "1" has 15 males and 10 females going to 5 new classes, distribute them as evenly as possible
+2. **Gender and Academic Level Balance (SECOND PRIORITY)**:
+   - Each class should have approximately equal numbers of male/female students
+   - Each class should have approximately equal numbers of A/B/C level students
    - Maximum difference in gender count between classes should be ≤ 2 students
+   - Maximum difference in each level count between classes should be ≤ 2 students
+   - These balances work together to ensure fair distribution
 
-3. **Academic Level Balance (THIRD PRIORITY)**:
-   - A, B, and C level students from the same previous class should be distributed evenly
-   - Each new class should have approximately equal numbers of each level
-   - This ensures academic diversity and balanced learning environments
+3. **Special Remarks Balance (THIRD PRIORITY)**:
+   - Distribute remark students evenly across all classes
+   - Count ONLY these categories as "remark students": "학습부진", "가정환경", "급우관계", "적응문제", "도움반"
+   - DO NOT count these as "remark students": "전출", "유예", "면제", "유급", "쌍둥이"
+   - If a class has many remark students, it MAY have 1 fewer total student to compensate
+   - Classes with special ed students ("도움반") should preferably have fewer OTHER remark students when possible
+   - Special education students ("도움반") MUST be spread evenly across different classes (round-robin distribution)
 
-4. **Special Categories Distribution (FOURTH PRIORITY)**:
-   - Distribute these categories evenly: "학습부진", "가정환경", "급우관계", "적응문제"
-   - Exclude from this count: "전출", "유예", "면제", "유급", "쌍둥이"
-   - No class should have a disproportionate number of students requiring extra support
-   - Special education students ("도움반") MUST be spread as evenly as possible across different classes (round-robin). Avoid putting more than one in the same class unless unavoidable.
-   - All remark students (any 비고 except 전출/유예/면제/유급/쌍둥이) must be evenly distributed across classes as a hard constraint.
-   - If perfect headcount parity is impossible, you may place extra students into the class that currently has the FEWEST remark students (same exclusion list) while still respecting name/twin rules.
-   - Classes with special ed students MUST end up with strictly FEWER remark students (same exclusion list) than classes without special ed, unless no legal moves exist (name/twin constraints).
-
-5. **Special Education Load Reduction (FINAL ADJUSTMENT - FIFTH PRIORITY)**:
-   - Each special education student (category: "도움반") should reduce the headcount of their class by ${specialEdReduction} students
-   - Use formula: effectiveLoad = actualStudentCount + (specialEdCount × ${specialEdReduction})
-   - Balance classes by **effectiveLoad** so that classes with special ed students end up with ~${specialEdReduction} fewer students than classes without
-   - This is the final balancing step after all other distributions are complete
-
-6. **Name Collision Prevention**:
-   - Students with the same given name (ignoring surname/first character) should NOT be in the same class
+4. **Name Collision Prevention (ALWAYS ENFORCED)**:
+   - Students with the same given name (ignoring surname/first character) must NOT be in the same class
    - Example: "김민준" and "이민준" have the same given name "민준" - must be in different classes
 
-7. **Twin Separation**:
+5. **Twin Separation (ALWAYS ENFORCED)**:
    - Twin students (category: "쌍둥이") MUST be assigned to DIFFERENT classes
 
-8. **Excluded Categories**:
+6. **Excluded Categories**:
    - These categories do NOT count toward class load: "전출", "유예", "면제", "유급"
    - However, they still need to be assigned to a class for record-keeping
 
@@ -824,16 +911,14 @@ Example format:
       const classIds = classrooms.map(c => c.id);
 
       unassigned.forEach(student => {
-        const classLoads = classIds.map(classId => {
-          const classStudents = assignedStudents.filter(s => s.assignedClassId === classId);
-          const active = classStudents.filter(s => !EXCLUDED_CATEGORIES.includes(s.category));
-          const specialEdCount = active.filter(s => s.category === StudentCategory.SpecialEd).length;
-          const effective = active.length + specialEdCount * Math.max(0, specialEdReduction);
-          return { classId, effective };
+        // Find class with minimum load
+        const classCounts = classIds.map(classId => {
+          const count = assignedStudents.filter(s => s.assignedClassId === classId).length;
+          return { classId, count };
         });
 
-        classLoads.sort((a, b) => a.effective - b.effective);
-        const targetClassId = classLoads[0].classId;
+        classCounts.sort((a, b) => a.count - b.count);
+        const targetClassId = classCounts[0].classId;
 
         student.assignedClassId = targetClassId;
         console.log(`  ✓ Assigned ${student.name} to ${targetClassId}`);
