@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { StudentCategory, type Student } from './types';
+import { KOREAN_CLASS_LABELS } from './constants';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_STUDENTS = 3000;
@@ -45,16 +46,35 @@ const categories: Record<string, StudentCategory> = {
   '환경적응': StudentCategory.Adaptability, '환경적응력': StudentCategory.Adaptability,
 };
 
+export const STUDENT_CSV_HEADER = [
+  '학년', '학급', '번호', '이름', '성별(남/여)', '그룹(A/B/C)',
+  '비고(전출/유예/면제/유급/도움/학습/쌍둥이/가정/관계/적응)', '분리그룹', '우선배치반',
+];
+
+function priorityClass(value: string): string | null {
+  if (!value) return null;
+  const label = value.replace(/반$/, '');
+  const labels = KOREAN_CLASS_LABELS;
+  const number = labels.includes(label) ? labels.indexOf(label) + 1 : /^\d{1,2}$/.test(label) ? Number(label) : 0;
+  return number >= 1 && number <= 30 ? 'class-' + number : null;
+}
+
 export function parseStudentCSV(text: string): Student[] {
   if (new TextEncoder().encode(text).length > MAX_FILE_BYTES) throw new Error('CSV 파일은 2MB 이하여야 합니다.');
   const rows = parseCSVRows(text);
-  const header = rows.shift();
-  if (!header || ![5, 6, 7].includes(header.length) || header[0].trim() !== '현학년' ||
-      header[1].trim() !== '현학급-현번호' || header[2].trim() !== '이름' ||
-      !header[3].trim().startsWith('성별') || !header[4].trim().startsWith('그룹') ||
-      (header[5] !== undefined && !header[5].trim().startsWith('비고')) ||
-      (header[6] !== undefined && header[6].trim() !== '분리그룹')) {
-    throw new Error('CSV 열 제목이 양식과 다릅니다. 양식 파일을 사용하세요.');
+  const header = rows.shift()?.map(value => value.trim());
+  const split = !!header && ['학년', '현학년'].includes(header[0]) &&
+    ['학급', '현학급'].includes(header[1]) && ['번호', '현번호'].includes(header[2]);
+  const nameIndex = split ? 3 : 2;
+  const optionalIndex = nameIndex + 3;
+  if (!header || (!split && !(header[0] === '현학년' && header[1] === '현학급-현번호')) ||
+      header.length < optionalIndex || header.length > optionalIndex + 3 ||
+      header[nameIndex] !== '이름' || !header[nameIndex + 1]?.startsWith('성별') ||
+      !header[nameIndex + 2]?.startsWith('그룹') ||
+      (header[optionalIndex] !== undefined && !header[optionalIndex].startsWith('비고')) ||
+      (header[optionalIndex + 1] !== undefined && header[optionalIndex + 1] !== '분리그룹') ||
+      (header[optionalIndex + 2] !== undefined && header[optionalIndex + 2] !== '우선배치반')) {
+    throw new Error('CSV 열 제목이 양식과 다릅니다. 학년·학급·번호가 구분된 새 양식 또는 기존 양식을 사용하세요.');
   }
   if (!rows.length) throw new Error('CSV에 학생이 없습니다.');
   if (rows.length > MAX_STUDENTS) throw new Error('학생은 최대 3,000명까지 불러올 수 있습니다.');
@@ -62,10 +82,22 @@ export function parseStudentCSV(text: string): Student[] {
   return rows.map((row, index) => {
     const fail = (reason: string): never => { throw new Error(`학생 ${index + 1}행: ${reason}`); };
     if (row.length !== header.length) fail('열 수가 양식과 다릅니다.');
-    const [grade, origin, name, rawGender, rawLevel, rawCategory = '', separationGroup = ''] = row.map(value => value.trim());
-    if (!/^(?:[1-9]|1[0-2])$/.test(grade)) fail('현학년은 1~12 숫자로 입력하세요.');
-    const position = /^(\d{1,2})-(\d{1,3})$/.exec(origin);
-    if (!position || Number(position[1]) < 1 || Number(position[2]) < 1) fail('현학급-현번호 형식을 확인하세요.');
+    const values = row.map(value => value.trim());
+    const grade = values[0];
+    const name = values[nameIndex], rawGender = values[nameIndex + 1], rawLevel = values[nameIndex + 2];
+    const rawCategory = values[optionalIndex] ?? '', separationGroup = values[optionalIndex + 1] ?? '';
+    const rawPriority = values[optionalIndex + 2] ?? '';
+    if (!/^(?:[1-9]|1[0-2])$/.test(grade)) fail('학년은 1~12 숫자로 입력하세요.');
+    let classText: string, numberText: string;
+    if (split) {
+      classText = values[1]; numberText = values[2];
+      if (!/^\d{1,2}$/.test(classText) || Number(classText) < 1) fail('학급은 1~99 숫자로 입력하세요.');
+      if (!/^\d{1,3}$/.test(numberText) || Number(numberText) < 1) fail('번호는 1~999 숫자로 입력하세요.');
+    } else {
+      const position = /^(\d{1,2})-(\d{1,3})$/.exec(values[1]);
+      if (!position || Number(position[1]) < 1 || Number(position[2]) < 1) fail('현학급-현번호 형식을 확인하세요.');
+      classText = position![1]; numberText = position![2];
+    }
     if (!name || name.length > 100 || /[\u0000-\u001f\u007f]/u.test(name) || /^[=+\-@＝＋－＠]/u.test(name)) fail('이름이 비어 있거나 사용할 수 없는 문자가 있습니다.');
     const gender = rawGender === '남' || rawGender.toUpperCase() === 'M' ? 'M'
       : rawGender === '여' || rawGender.toUpperCase() === 'F' ? 'F' : null;
@@ -74,15 +106,18 @@ export function parseStudentCSV(text: string): Student[] {
     if (!['A', 'B', 'C'].includes(level)) fail('그룹은 A/B/C로 입력하세요.');
     if (!Object.hasOwn(categories, rawCategory)) fail('비고는 양식에 있는 분류만 입력하세요. 상담 내용 등 상세 사유는 입력하지 마세요.');
     if (separationGroup && !/^[A-Za-z0-9_-]{1,32}$/.test(separationGroup)) fail('분리그룹은 영문·숫자·밑줄·하이픈으로 32자 이내의 임의 코드를 사용하세요.');
-    const currentClass = String(Number(position![1]));
-    const currentNumber = Number(position![2]);
+    const assignedClassId = priorityClass(rawPriority);
+    if (rawPriority && !assignedClassId) fail('우선배치반은 1~30 또는 가반·나반 같은 표시를 사용하세요.');
+    const currentClass = String(Number(classText));
+    const currentNumber = Number(numberText);
     const key = `${grade}:${currentClass}:${currentNumber}`;
     if (positions.has(key)) fail('같은 학년·반·번호가 중복됩니다.');
     positions.add(key);
     return {
       id: uuidv4(), name, gender: gender!, level: level as Student['level'],
       category: categories[rawCategory], currentGrade: Number(grade),
-      currentClass, currentNumber, assignedClassId: null,
+      currentClass, currentNumber, assignedClassId,
+      ...(rawPriority ? { placementLocked: true } : {}),
       ...(separationGroup ? { separationGroup } : {}),
     };
   });
@@ -92,4 +127,5 @@ export async function parseCSV(file: File): Promise<Student[]> {
   if (file.size > MAX_FILE_BYTES) throw new Error('CSV 파일은 2MB 이하여야 합니다.');
   return parseStudentCSV(await file.text());
 }
+
 

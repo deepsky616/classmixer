@@ -1,6 +1,7 @@
 import type { Classroom, Student } from './types';
 import { EXCLUDED_CATEGORIES } from './constants';
 import { StudentCategory } from './types';
+import { lockedPlacementError } from './placements';
 
 export const LEGACY_STORAGE_KEYS = ['gemini_api_key', 'gemini_model'] as const;
 
@@ -49,6 +50,8 @@ export function validateAssignment(students: Student[], classrooms: Classroom[],
   const classIds = new Set(classrooms.map(c => c.id));
   const errors: string[] = [];
   const warnings: string[] = [];
+  const lockedError = lockedPlacementError(students, classrooms);
+  if (lockedError) errors.push(lockedError);
   if (ids.size !== students.length) errors.push('중복 학생 ID가 있습니다. 명단을 다시 불러오세요.');
   const unassigned = students.filter(s => !s.assignedClassId).length;
   const invalid = students.filter(s => s.assignedClassId && !classIds.has(s.assignedClassId)).length;
@@ -68,6 +71,12 @@ export function validateAssignment(students: Student[], classrooms: Classroom[],
     if (new Set(givenNames).size < givenNames.length) warnings.push(`${cls.name}: 같은 이름 학생의 분리 조건을 확인하세요.`);
     const groups = members.map(s => s.separationGroup).filter(Boolean);
     if (new Set(groups).size < groups.length) warnings.push(`${cls.name}: 분리그룹 학생이 같은 반에 있습니다. 조건 충족이 불가능한지 확인하세요.`);
+    const fixed = members.filter(s => s.placementLocked);
+    const fixedNames = fixed.map(s => s.name.length > 1 ? s.name.slice(1) : s.name);
+    const fixedGroups = fixed.map(s => s.separationGroup).filter(Boolean);
+    if (new Set(fixedNames).size < fixedNames.length || new Set(fixedGroups).size < fixedGroups.length) {
+      warnings.push(`${cls.name}: 우선 배치끼리 분리 조건이 충돌합니다. 고정을 해제하거나 우선 배치반을 바꾸세요.`);
+    }
   });
   const spread = (values: number[]) => values.length ? Math.max(...values) - Math.min(...values) : 0;
   if (spread(loads) > 2) warnings.push('지원 감축을 반영한 학급별 인원 차이가 2명을 넘습니다.');

@@ -4,12 +4,14 @@ import { DndContext, DragOverlay, MouseSensor, TouchSensor, useSensor, useSensor
 import { Download, Eye, EyeOff, FileSpreadsheet, Info, RefreshCw, ShieldCheck, Shuffle, Upload, X } from 'lucide-react';
 import type { Student } from './types';
 import { generateClassrooms, generateMockStudents } from './utils';
-import { parseCSV } from './csv';
+import { parseCSV, STUDENT_CSV_HEADER } from './csv';
 import { buildResultCSV, clearLegacyCredentials, csvCell, validateAssignment } from './privacy';
 import { ClassColumn } from './components/ClassColumn';
 import { StudentCard } from './components/StudentCard';
 import { applyAssignmentResult, prepareAssignmentTask } from './assignmentProtocol';
 import { installPrivacyGuard } from './privacyGuard';
+import { lockedPlacementError, moveStudentManually, resetUnlockedPlacements, setPriorityPlacement } from './placements';
+import { PriorityPlacementDialog } from './components/PriorityPlacementDialog';
 
 const App: React.FC = () => {
   const [students, setStudents] = useState<Student[]>([]);
@@ -23,6 +25,7 @@ const App: React.FC = () => {
   const [credentialsCleared, setCredentialsCleared] = useState(true);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showPriority, setShowPriority] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [exportMode, setExportMode] = useState<'code' | 'internal'>('code');
   const [exportAcknowledged, setExportAcknowledged] = useState(false);
@@ -33,6 +36,7 @@ const App: React.FC = () => {
   const classrooms = useMemo(() => generateClassrooms(classCount), [classCount]);
   const validation = useMemo(() => validateAssignment(students, classrooms, reduction), [students, classrooms, reduction]);
   const activeStudent = students.find(s => s.id === activeId);
+  const lockedCount = students.filter(s => s.placementLocked).length;
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 10 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } }),
@@ -58,6 +62,7 @@ const App: React.FC = () => {
     setExportMode('code');
     setExportAcknowledged(false);
     setShowHelp(false);
+    setShowPriority(false);
     if (inputRef.current) inputRef.current.value = '';
     releaseDownloads();
     setCredentialsCleared(clearLegacyCredentials());
@@ -72,6 +77,7 @@ const App: React.FC = () => {
         setPrivacyMode(true);
         setShowAnalysis(false);
         setShowExport(false);
+        setShowPriority(false);
         setExportAcknowledged(false);
         setActiveId(null);
       });
@@ -112,9 +118,9 @@ const App: React.FC = () => {
 
   const downloadTemplate = () => download(
     '\uFEFF' + [
-      ['현학년', '현학급-현번호', '이름', '성별(남/여)', '그룹(A/B/C)', '비고(전출/유예/면제/유급/도움/학습/쌍둥이/가정/관계/적응)', '분리그룹'],
-      ['3', '1-1', '예시학생가', '남', 'A', '', ''],
-      ['3', '1-2', '예시학생나', '여', 'B', '', ''],
+      STUDENT_CSV_HEADER,
+      ['3', '1', '1', '예시학생가', '남', 'A', '', '', ''],
+      ['3', '1', '2', '예시학생나', '여', 'B', '', '', ''],
     ].map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n',
     '반편성_양식.csv',
   );
@@ -128,11 +134,14 @@ const App: React.FC = () => {
     setBusy(true);
     setShowAnalysis(false);
     setShowExport(false);
+    setShowPriority(false);
     setPrivacyMode(true);
     setStatus('기기 안에서 CSV를 읽는 중입니다.');
     try {
       const parsed = await parseCSV(file);
       if (revision.current !== currentRevision) return;
+      const pinnedError = lockedPlacementError(parsed, classrooms);
+      if (pinnedError) throw new Error(pinnedError);
       setStudents(parsed);
       setStatus(`${parsed.length}명을 불러왔습니다. 자동 분반을 실행하세요.`);
     } catch (error) {
@@ -145,7 +154,11 @@ const App: React.FC = () => {
 
   const autoAssign = () => {
     if (!students.length) return;
+    const pinnedError = lockedPlacementError(students, classrooms);
+    if (pinnedError) { setStatus(pinnedError); return; }
     cancelPending();
+    setShowPriority(false);
+    setShowAnalysis(false);
     const currentRevision = revision.current;
     setBusy(true);
     setStatus('외부 전송 없이 이 브라우저에서 분반을 계산하는 중입니다.');
@@ -191,17 +204,30 @@ const App: React.FC = () => {
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     setActiveId(null);
     if (busy || !over || !['unassigned', ...classrooms.map(c => c.id)].includes(String(over.id))) return;
-    setStudents(prev => prev.map(s => s.id === active.id
-      ? { ...s, assignedClassId: over.id === 'unassigned' ? null : String(over.id) } : s));
-    setStatus('수동 배정을 반영했습니다. 검증 결과를 다시 확인하세요.');
+    setStudents(prev => moveStudentManually(prev, String(active.id), over.id === 'unassigned' ? null : String(over.id), classrooms));
+    setStatus(over.id === 'unassigned' ? '학생을 미배정으로 되돌렸습니다.' : '직접 배치한 학생을 우선 배치로 고정했습니다. 다시 옮기려면 카드에서 고정을 해제하세요.');
   };
 
   const changeClassCount = (value: number) => {
     if (!Number.isInteger(value) || value < 2 || value > 30) return;
+    const pinnedError = lockedPlacementError(students, generateClassrooms(value));
+    if (pinnedError) { setStatus('우선 배치한 반을 삭제할 수 없습니다. 해당 학생의 고정을 먼저 해제하세요.'); return; }
     cancelPending();
     setClassCount(value);
-    setStudents(prev => prev.map(s => ({ ...s, assignedClassId: null })));
-    setStatus('진급 반 수를 변경하여 기존 배정을 해제했습니다. 자동 분반을 다시 실행하세요.');
+    setStudents(resetUnlockedPlacements);
+    setStatus('우선 배치는 유지하고 나머지 배정을 해제했습니다. 새 반 수로 자동 분반을 실행하세요.');
+  };
+
+  const placePriority = (id: string, classId: string | null) => {
+    if (busy || (classId && !classrooms.some(c => c.id === classId))) return;
+    cancelPending();
+    setStudents(prev => setPriorityPlacement(prev, id, classId, classrooms));
+    setStatus(classId ? '우선 배치를 고정했습니다. 자동 분반은 이 학생의 반을 유지합니다.' : '고정을 해제했습니다. 다음 자동 분반 때 다시 배정합니다.');
+  };
+  const toggleLock = (id: string) => {
+    const student = students.find(s => s.id === id);
+    if (!student?.assignedClassId) return;
+    placePriority(id, student.placementLocked ? null : student.assignedClassId);
   };
 
   return (
@@ -212,7 +238,7 @@ const App: React.FC = () => {
           <span className="flex items-center gap-2 rounded-lg bg-emerald-50 text-emerald-800 px-3 py-2 text-sm"><ShieldCheck size={18} /> 브라우저 내 처리 · API 키 불필요</span>
           <button className="control" onClick={() => setShowHelp(true)}><Info size={16} /> 사용법</button>
           <button className={`control ${privacyMode ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-100 text-amber-950'}`} aria-pressed={privacyMode} onClick={() => {
-            setPrivacyMode(prev => !prev); setShowAnalysis(false); setActiveId(null);
+            setPrivacyMode(prev => !prev); setShowAnalysis(false); setShowPriority(false); setActiveId(null);
           }}>
             {privacyMode ? <EyeOff size={16} /> : <Eye size={16} />}
             {privacyMode ? '개인정보 가림 켜짐' : '개인정보 가림 꺼짐'}
@@ -239,10 +265,11 @@ const App: React.FC = () => {
           <input ref={inputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={upload} aria-label="학생 CSV 파일" />
           <button className="control" disabled={busy} onClick={() => inputRef.current?.click()}><Upload size={16} /> CSV 불러오기</button>
           <button className="control" disabled={busy} onClick={() => {
-            cancelPending(); setStudents(generateMockStudents(100)); setPrivacyMode(true); setShowAnalysis(false); setShowExport(false);
+            cancelPending(); setStudents(generateMockStudents(100)); setPrivacyMode(true); setShowAnalysis(false); setShowExport(false); setShowPriority(false);
             setStatus('가상 학생 100명을 생성했습니다. 자동 분반을 실행하세요.');
           }}><RefreshCw size={16} /> 예시 데이터 생성</button>
           <button className="control" onClick={downloadTemplate}><FileSpreadsheet size={16} /> 양식 받기</button>
+          <button className="control" disabled={busy || !students.length} onClick={() => setShowPriority(true)}>우선 배치 · 고정 ({lockedCount}명)</button>
           <button className="control bg-indigo-600 text-white" disabled={busy || !students.length} onClick={autoAssign}>
             <Shuffle size={16} /> {busy ? '처리 중…' : '자동 분반 실행'}
           </button>
@@ -265,6 +292,7 @@ const App: React.FC = () => {
         <p role="status" className="text-sm text-slate-700 min-h-5">{status}</p>
         {students.length > 0 && <div className="rounded-xl border bg-white p-4 text-sm space-y-2">
           <p>전체 {students.length}명 · 배정 {students.filter(s => s.assignedClassId).length}명 · 미배정 {students.filter(s => !s.assignedClassId).length}명</p>
+          <p>우선 배치 고정 {lockedCount}명 · 자동 분반은 고정 학생을 이동시키지 않습니다.</p>
           {validation.errors.map(error => <p key={error} className="text-amber-800">{error}</p>)}
           <p>검토할 배정 조건 {validation.warnings.length}개. 최종 결과는 담당자가 확인하세요.</p>
           <button className="control" disabled={privacyMode} onClick={() => setShowAnalysis(prev => !prev)}>
@@ -287,15 +315,24 @@ const App: React.FC = () => {
             <div className="flex gap-5 min-w-max justify-center" aria-busy={busy}>
               <ClassColumn classroom={{ id: 'unassigned', name: '미배정 학생' }}
                 students={students.filter(s => !s.assignedClassId)} privacyMode={privacyMode}
+                disabled={busy} onToggleLock={toggleLock}
                 highlightDuplicates={highlightDuplicates && !privacyMode} specialEdReduction={reduction} />
               {classrooms.map(cls => <ClassColumn key={cls.id} classroom={cls}
                 students={students.filter(s => s.assignedClassId === cls.id)} privacyMode={privacyMode}
+                disabled={busy} onToggleLock={toggleLock}
                 highlightDuplicates={highlightDuplicates && !privacyMode} specialEdReduction={reduction} />)}
             </div>
             <DragOverlay>{activeStudent && <StudentCard student={activeStudent} privacyMode={privacyMode} />}</DragOverlay>
           </DndContext>}
       </main>
       <p className="print-notice p-8">학생 정보 보호를 위해 작업 화면은 인쇄하지 않습니다. 담당자 검토 후 필요한 항목만 CSV로 내보내세요.</p>
+
+      {showPriority && <PriorityPlacementDialog students={students} classrooms={classrooms} privacyMode={privacyMode}
+        onClose={() => setShowPriority(false)} onReveal={() => setPrivacyMode(false)} onPlace={placePriority}
+        onClearLocks={() => {
+          cancelPending(); setStudents(prev => prev.map(s => ({ ...s, placementLocked: false })));
+          setStatus('우선 배치 고정을 모두 해제했습니다. 다음 자동 분반에서 전체 학생을 다시 계산합니다.');
+        }} />}
 
       {showExport && <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print" role="dialog" aria-modal="true" aria-labelledby="export-title">
         <div className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4">
@@ -324,9 +361,10 @@ const App: React.FC = () => {
         <div className="bg-white rounded-2xl p-6 max-w-xl space-y-4">
           <div className="flex justify-between"><h2 id="help-title" className="text-xl font-bold">ClassMixer 사용법</h2><button aria-label="사용법 닫기" onClick={() => setShowHelp(false)}><X /></button></div>
           <ol className="list-decimal pl-5 space-y-3">
-            <li>양식 CSV에 현학년, 현학급-현번호, 이름, 성별, A/B/C 그룹을 입력합니다. 비고는 양식의 분류만 사용합니다.</li>
+            <li>양식 CSV에 학년, 학급, 번호를 각각 다른 열로 입력하고 이름, 성별, A/B/C 그룹을 채웁니다. 기존의 현학급-현번호 통합 양식도 지원합니다.</li>
             <li>진급 반 수와 지원 감축값을 정합니다. 지원 감축은 도움반 학생 1명당 추가로 고려하는 인원입니다.</li>
-            <li>CSV를 불러오고 자동 분반을 실행합니다. 계산은 브라우저 안에서 수행합니다.</li>
+            <li>CSV를 불러온 뒤 ‘우선 배치 · 고정’에서 먼저 배치할 학생의 반을 선택합니다. CSV 선택 열 ‘우선배치반’에 1~30 또는 가반·나반을 입력해 고정할 수도 있습니다.</li>
+            <li>자동 분반은 고정 학생을 유지하며 나머지를 계산합니다. 카드를 다른 반으로 직접 옮기면 우선 배치로 고정됩니다. 이미 배정된 학생은 ‘현재 반에 우선 배치 고정’으로 고정할 수도 있습니다. 다시 옮기려면 고정을 해제하세요.</li>
             <li>가림을 해제해 상세 검증과 반별 현황을 확인합니다. 카드를 드래그해 수동 조정할 수 있습니다.</li>
             <li>함께 배정하면 안 되는 학생은 CSV의 선택 열 ‘분리그룹’에 같은 임의 코드(예: T1)를 입력하세요. 쌍둥이도 실제 쌍마다 다른 코드를 사용합니다. 조건이 충돌하면 검증 경고가 표시됩니다.</li>
             <li>내보낼 항목을 확인해 결과를 저장하고 작업 종료로 화면 데이터를 비웁니다. 원본과 다운로드 파일은 별도로 관리합니다.</li>

@@ -2,6 +2,7 @@ import { Student, Classroom, StudentCategory, Gender, AcademicLevel } from './ty
 import { v4 as uuidv4 } from 'uuid';
 import { KOREAN_CLASS_LABELS, EXCLUDED_CATEGORIES } from './constants';
 export { parseCSV } from './csv';
+import { lockedPlacementError } from './placements';
 
 // --- Mock Data Generator ---
 
@@ -82,11 +83,13 @@ const squareDelta = (value: number, amount: number) => (value + amount) ** 2 - v
 export const ASSIGNMENT_WEIGHTS = { load: 1000, special: 5000, gender: 25, level: 15, origin: 3, remark: 10, total: 1 } as const;
 
 export function autoAssignStudents(students: Student[], classrooms: Classroom[], specialEdReduction = 2): Student[] {
+  const lockedError = lockedPlacementError(students, classrooms);
+  if (lockedError) throw new Error(lockedError);
   if (!classrooms.length) return students.map(s => ({ ...s, assignedClassId: null }));
   if (new Set(students.map(s => s.id)).size !== students.length) throw new Error('Duplicate student IDs');
   if (new Set(classrooms.map(c => c.id)).size !== classrooms.length) throw new Error('Duplicate class IDs');
   const reduction = Math.max(0, Math.min(10, Math.floor(specialEdReduction) || 0));
-  const result = students.map(s => ({ ...s, assignedClassId: null as string | null }));
+  const result = students.map(s => ({ ...s, assignedClassId: s.placementLocked ? s.assignedClassId : null }));
   const states = new Map(classrooms.map(c => [c.id, bucket()]));
   const weights = ASSIGNMENT_WEIGHTS;
   const loadOf = (s: Student) => isActive(s) ? 1 + (s.category === StudentCategory.SpecialEd ? reduction : 0) : 0;
@@ -122,9 +125,10 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
   result.forEach(s => {
     increment(frequency, givenName(s), 1);
     if (s.separationGroup) increment(groupFrequency, s.separationGroup, 1);
+    if (s.placementLocked) add(states.get(s.assignedClassId!)!, s, 1);
   });
   // Place support students and students with more separation constraints first.
-  const ordered = result.slice().sort((a, b) =>
+  const ordered = result.filter(s => !s.placementLocked).sort((a, b) =>
     Number(b.category === StudentCategory.SpecialEd) - Number(a.category === StudentCategory.SpecialEd) ||
     (count(groupFrequency, b.separationGroup ?? '') + count(frequency, givenName(b))) -
     (count(groupFrequency, a.separationGroup ?? '') + count(frequency, givenName(a))) ||
@@ -166,7 +170,7 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
     for (let i = 0; i < result.length; i++) {
       for (let offset = 1; offset <= reach && i + offset < result.length; offset++) {
         const a = result[i], b = result[i + offset];
-        if (a.assignedClassId === b.assignedClassId || isActive(a) !== isActive(b) ||
+        if (a.placementLocked || b.placementLocked || a.assignedClassId === b.assignedClassId || isActive(a) !== isActive(b) ||
             (a.category === StudentCategory.SpecialEd) !== (b.category === StudentCategory.SpecialEd)) continue;
         const stateA = states.get(a.assignedClassId!)!, stateB = states.get(b.assignedClassId!)!;
         const removeDelta = delta(stateA, a, -1) + delta(stateB, b, -1);

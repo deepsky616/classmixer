@@ -9,25 +9,33 @@ interface Props {
   classNumber?: number;
   duplicateColorIndex?: number;
   privacyMode?: boolean;
+  disabled?: boolean;
+  onToggleLock?: (id: string) => void;
 }
-export const StudentCard: React.FC<Props> = ({ student, classNumber, duplicateColorIndex, privacyMode = true }) => {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: student.id });
+export const StudentCard: React.FC<Props> = ({ student, classNumber, duplicateColorIndex, privacyMode = true, disabled = false, onToggleLock }) => {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: student.id, disabled: disabled || student.placementLocked });
   const config = CATEGORY_CONFIG[student.category];
   const duplicate = !privacyMode && duplicateColorIndex !== undefined
     ? DUPLICATE_COLORS[duplicateColorIndex % DUPLICATE_COLORS.length] : null;
-  return <div ref={setNodeRef} {...listeners} {...attributes}
+  return <div ref={setNodeRef}
     style={transform ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : undefined}
     className={`p-3 mb-2 rounded-lg shadow-sm border cursor-grab bg-white ${privacyMode ? 'border-gray-200 text-slate-700' : config.color} ${duplicate ? duplicate.border + ' border-2' : ''} ${isDragging ? 'opacity-80' : ''}`}>
+    <div {...listeners} {...attributes} className={student.placementLocked ? 'cursor-default' : 'cursor-grab'}>
     {privacyMode ? <span className="text-xs break-all font-mono">{studentCode(student)}</span> : <div data-private-detail>
       <div className="flex justify-between items-center gap-2">
         <span className="font-bold">{classNumber ? classNumber + '. ' : ''}{student.name}</span>
         <span className={student.gender === 'M' ? 'text-blue-700' : 'text-pink-700'}>{student.gender === 'M' ? '남' : '여'}</span>
       </div>
       <div className="flex flex-wrap gap-2 text-sm mt-2">
-        <span>그룹 {student.level}</span><span>{student.currentClass}-{student.currentNumber}</span>
+        <span>그룹 {student.level}</span><span>{student.currentGrade}학년 {student.currentClass}반 {student.currentNumber}번</span>
         {student.category !== 'NORMAL' && <span className="flex items-center gap-1" title={config.label}>{config.icon}{config.label}</span>}
       </div>
     </div>}
+    </div>
+    {onToggleLock && student.assignedClassId && <button type="button" className={`mt-2 text-sm rounded border px-2 py-1 ${student.placementLocked ? 'bg-indigo-50 text-indigo-800 border-indigo-200' : 'text-slate-600'}`}
+      disabled={disabled} aria-pressed={!!student.placementLocked} onClick={() => onToggleLock(student.id)}>
+      {student.placementLocked ? '우선 배치 고정됨 · 해제' : '현재 반에 우선 배치 고정'}
+    </button>}
   </div>;
 };
 
