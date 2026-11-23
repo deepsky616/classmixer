@@ -58,11 +58,13 @@ describe('separate grade / class / number CSV', () => {
 });
 
 describe('fixed placements', () => {
-  it('pins a manual move automatically and requires unlock before moving again', () => {
+  it('keeps manual moves unlocked and requires explicit settings to fix a placement', () => {
     const placed = moveStudentManually(roster(3), 'id-0', 'class-2', classrooms);
-    expect(placed[0]).toMatchObject({ assignedClassId: 'class-2', placementLocked: true });
-    expect(moveStudentManually(placed, 'id-0', 'class-3', classrooms)[0].assignedClassId).toBe('class-2');
-    const unlocked = setPriorityPlacement(placed, 'id-0', null, classrooms);
+    expect(placed[0]).toMatchObject({ assignedClassId: 'class-2', placementLocked: false });
+    expect(moveStudentManually(placed, 'id-0', 'class-3', classrooms)[0]).toMatchObject({ assignedClassId: 'class-3', placementLocked: false });
+    const fixed = setPriorityPlacement(placed, 'id-0', 'class-2', classrooms);
+    expect(moveStudentManually(fixed, 'id-0', 'class-3', classrooms)[0].assignedClassId).toBe('class-2');
+    const unlocked = setPriorityPlacement(fixed, 'id-0', null, classrooms);
     expect(moveStudentManually(unlocked, 'id-0', null, classrooms)[0]).toMatchObject({ assignedClassId: null, placementLocked: false });
   });
   it('preserves all fixed students and balances remaining students around their load', () => {

@@ -22,5 +22,5 @@ export function resetUnlockedPlacements(students: Student[]): Student[] {
 export function moveStudentManually(students: Student[], id: string, classId: string | null, classrooms: Classroom[]): Student[] {
   if (classId !== null && !classrooms.some(c => c.id === classId)) throw new Error('선택한 반이 없습니다.');
   return students.map(s => s.id !== id || s.placementLocked ? s
-    : { ...s, assignedClassId: classId, placementLocked: classId !== null });
+    : { ...s, assignedClassId: classId, placementLocked: false });
 }

@@ -10,9 +10,9 @@ interface Props {
   duplicateColorIndex?: number;
   privacyMode?: boolean;
   disabled?: boolean;
-  onToggleLock?: (id: string) => void;
+  onUnlock?: (id: string) => void;
 }
-export const StudentCard: React.FC<Props> = ({ student, classNumber, duplicateColorIndex, privacyMode = true, disabled = false, onToggleLock }) => {
+export const StudentCard: React.FC<Props> = ({ student, classNumber, duplicateColorIndex, privacyMode = true, disabled = false, onUnlock }) => {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: student.id, disabled: disabled || student.placementLocked });
   const config = CATEGORY_CONFIG[student.category];
   const duplicate = !privacyMode && duplicateColorIndex !== undefined
@@ -32,10 +32,10 @@ export const StudentCard: React.FC<Props> = ({ student, classNumber, duplicateCo
       </div>
     </div>}
     </div>
-    {onToggleLock && student.assignedClassId && <button type="button" className={`mt-2 text-sm rounded border px-2 py-1 ${student.placementLocked ? 'bg-indigo-50 text-indigo-800 border-indigo-200' : 'text-slate-600'}`}
-      disabled={disabled} aria-pressed={!!student.placementLocked} onClick={() => onToggleLock(student.id)}>
-      {student.placementLocked ? '우선 배치 고정됨 · 해제' : '현재 반에 우선 배치 고정'}
-    </button>}
+    {student.placementLocked && <div data-placement-locked="true" className="mt-2 flex items-center gap-2 text-sm text-indigo-800">
+      <span className="rounded border border-indigo-200 bg-indigo-50 px-2 py-1">우선 배치 · 고정</span>
+      {onUnlock && <button type="button" className="underline" disabled={disabled} onClick={() => onUnlock(student.id)}>고정 해제</button>}
+    </div>}
   </div>;
 };
 
