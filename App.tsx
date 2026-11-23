@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { Download, Eye, EyeOff, FileSpreadsheet, Info, RefreshCw, ShieldCheck, Shuffle, Upload, X } from 'lucide-react';
 import type { Student } from './types';
@@ -7,6 +8,8 @@ import { parseCSV } from './csv';
 import { buildResultCSV, clearLegacyCredentials, csvCell, validateAssignment } from './privacy';
 import { ClassColumn } from './components/ClassColumn';
 import { StudentCard } from './components/StudentCard';
+import { applyAssignmentResult, prepareAssignmentTask } from './assignmentProtocol';
+import { installPrivacyGuard } from './privacyGuard';
 
 const App: React.FC = () => {
   const [students, setStudents] = useState<Student[]>([]);
@@ -63,31 +66,23 @@ const App: React.FC = () => {
 
   useEffect(() => {
     setCredentialsCleared(clearLegacyCredentials());
-    let timer: ReturnType<typeof setTimeout>;
     const mask = () => {
-      setPrivacyMode(true);
-      setShowAnalysis(false);
-      setShowExport(false);
-      setActiveId(null);
+      // Commit before a restored-page/print snapshot can show the previous details.
+      flushSync(() => {
+        setPrivacyMode(true);
+        setShowAnalysis(false);
+        setShowExport(false);
+        setExportAcknowledged(false);
+        setActiveId(null);
+      });
     };
-    const restartTimer = () => {
-      clearTimeout(timer);
-      timer = setTimeout(mask, 5 * 60 * 1000);
-    };
-    const onVisibility = () => { if (document.hidden) mask(); };
-    window.addEventListener('blur', mask);
-    document.addEventListener('visibilitychange', onVisibility);
-    document.addEventListener('pointerdown', restartTimer);
-    document.addEventListener('keydown', restartTimer);
-    restartTimer();
+    const disposeGuard = installPrivacyGuard({ windowTarget: window, documentTarget: document, onMask: mask });
     return () => {
-      clearTimeout(timer);
+      revision.current++;
+      disposeGuard();
       workerRef.current?.terminate();
+      workerRef.current = null;
       releaseDownloads();
-      window.removeEventListener('blur', mask);
-      document.removeEventListener('visibilitychange', onVisibility);
-      document.removeEventListener('pointerdown', restartTimer);
-      document.removeEventListener('keydown', restartTimer);
     };
   }, []);
 
@@ -157,31 +152,37 @@ const App: React.FC = () => {
     try {
       const worker = new Worker(new URL('./assignment.worker.ts', import.meta.url), { type: 'module' });
       workerRef.current = worker;
-      worker.onmessage = (event: MessageEvent<{ students?: Student[]; failed?: boolean }>) => {
+      const fail = () => {
         if (revision.current !== currentRevision) return;
+        revision.current++;
         worker.terminate();
         workerRef.current = null;
         setBusy(false);
-        const result = event.data.students;
-        const originalIds = new Set(students.map(s => s.id));
-        if (event.data.failed || !result || result.length !== students.length ||
-            result.some(s => !originalIds.has(s.id)) ||
-            validateAssignment(result, classrooms, reduction).errors.length) {
+        setStatus('분반 계산에 실패했습니다. 기존 명단을 유지합니다.');
+      };
+      worker.onmessage = (event: MessageEvent<unknown>) => {
+        if (revision.current !== currentRevision) return;
+        revision.current++;
+        worker.terminate();
+        workerRef.current = null;
+        setBusy(false);
+        const result = applyAssignmentResult(students, classrooms, event.data);
+        if (!result) {
           setStatus('분반 결과 검증에 실패했습니다. 기존 명단을 유지합니다.');
           return;
         }
         setStudents(result);
         setStatus('로컬 분반이 완료되었습니다. 검증 결과를 확인한 뒤 담당자가 최종 확정하세요.');
       };
-      worker.onerror = () => {
-        if (revision.current !== currentRevision) return;
-        worker.terminate();
-        workerRef.current = null;
-        setBusy(false);
-        setStatus('분반 계산에 실패했습니다. 기존 명단을 유지합니다.');
+      worker.onerror = event => {
+        event.preventDefault();
+        fail();
       };
-      worker.postMessage({ students, classrooms, reduction });
+      worker.onmessageerror = fail;
+      worker.postMessage(prepareAssignmentTask(students, classrooms, reduction));
     } catch {
+      workerRef.current?.terminate();
+      workerRef.current = null;
       setBusy(false);
       setStatus('이 브라우저에서 분반 작업을 시작하지 못했습니다. 최신 브라우저를 사용하세요.');
     }
@@ -208,9 +209,9 @@ const App: React.FC = () => {
       <header className="bg-white border-b border-slate-200 shadow-sm no-print">
         <div className="max-w-screen-2xl mx-auto p-4 flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-bold text-indigo-700 mr-auto">ClassMixer</h1>
-          <span className="flex items-center gap-2 rounded-lg bg-emerald-50 text-emerald-800 px-3 py-2 text-sm"><ShieldCheck size={18} /> 로컬 전용 · API 키 불필요</span>
+          <span className="flex items-center gap-2 rounded-lg bg-emerald-50 text-emerald-800 px-3 py-2 text-sm"><ShieldCheck size={18} /> 브라우저 내 처리 · API 키 불필요</span>
           <button className="control" onClick={() => setShowHelp(true)}><Info size={16} /> 사용법</button>
-          <button className="control" aria-pressed={privacyMode} onClick={() => {
+          <button className={`control ${privacyMode ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-100 text-amber-950'}`} aria-pressed={privacyMode} onClick={() => {
             setPrivacyMode(prev => !prev); setShowAnalysis(false); setActiveId(null);
           }}>
             {privacyMode ? <EyeOff size={16} /> : <Eye size={16} />}
