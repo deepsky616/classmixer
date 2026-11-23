@@ -33,7 +33,8 @@ export function prepareAssignmentTask(students: Student[], classrooms: Classroom
         currentGrade: 0,
         currentClass: token(origins, student.currentClass, 'origin-'),
         currentNumber: index + 1,
-        assignedClassId: null,
+        assignedClassId: student.placementLocked ? student.assignedClassId : null,
+        ...(student.placementLocked ? { placementLocked: true } : {}),
         ...(student.separationGroup ? { separationGroup: token(groups, student.separationGroup, 'group-') } : {}),
       };
     }),
@@ -58,5 +59,6 @@ export function applyAssignmentResult(students: Student[], classrooms: Classroom
         !studentIds.has(studentId) || !classIds.has(assignedClassId) || assignments.has(studentId)) return null;
     assignments.set(studentId, assignedClassId);
   }
+  if (students.some(student => student.placementLocked && assignments.get(student.id) !== student.assignedClassId)) return null;
   return students.map(student => ({ ...student, assignedClassId: assignments.get(student.id)! }));
 }

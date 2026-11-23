@@ -11,9 +11,11 @@ interface Props {
   highlightDuplicates: boolean;
   privacyMode?: boolean;
   specialEdReduction?: number;
+  disabled?: boolean;
+  onToggleLock?: (id: string) => void;
 }
 
-export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDuplicates, privacyMode = true, specialEdReduction = 2 }) => {
+export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDuplicates, privacyMode = true, specialEdReduction = 2, disabled = false, onToggleLock }) => {
   const { setNodeRef, isOver } = useDroppable({
     id: classroom.id,
   });
@@ -79,6 +81,8 @@ export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDup
               key={student.id} 
               student={student} 
               privacyMode={privacyMode}
+              disabled={disabled}
+              onToggleLock={onToggleLock}
               classNumber={classroom.id !== 'unassigned' ? index + 1 : undefined}
               duplicateColorIndex={getDuplicateColorIndex(student.name)}
             />
