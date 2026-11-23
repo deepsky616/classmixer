@@ -1,0 +1,79 @@
+import type { Classroom, Student } from './types';
+import { EXCLUDED_CATEGORIES } from './constants';
+import { StudentCategory } from './types';
+
+export const LEGACY_STORAGE_KEYS = ['gemini_api_key', 'gemini_model'] as const;
+
+// Never read a legacy credential into application memory.
+export function clearLegacyCredentials(): boolean {
+  let cleared = true;
+  for (const kind of ['localStorage', 'sessionStorage'] as const) {
+    for (const key of LEGACY_STORAGE_KEYS) {
+      try { window[kind].removeItem(key); } catch { cleared = false; }
+    }
+  }
+  return cleared;
+}
+
+export function studentCode(student: Pick<Student, 'id'>): string {
+  return `학생-${student.id}`;
+}
+
+export function csvCell(value: unknown): string {
+  let text = String(value ?? '');
+  // Defense in depth; imported identifier fields also reject formula prefixes.
+  if (/^[\s\uFEFF]*[=+\-@＝＋－＠]/u.test(text) || /^[\t\r\n]/u.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+export function buildResultCSV(students: Student[], classrooms: Classroom[], mode: 'code' | 'internal'): string {
+  const rows: unknown[][] = mode === 'code'
+    ? [['학생코드', '진급학년', '진급반']]
+    : [['진급학년', '진급반', '진급번호', '이름']];
+  for (const classroom of [...classrooms, { id: null, name: '미배정' }]) {
+    const members = students.filter(s => s.assignedClassId === classroom.id).slice();
+    members.sort((a, b) => mode === 'internal'
+      ? a.name.localeCompare(b.name, 'ko') || a.id.localeCompare(b.id)
+      : a.id.localeCompare(b.id));
+    members.forEach((student, index) => {
+      rows.push(mode === 'code'
+        ? [studentCode(student), student.currentGrade + 1, classroom.name]
+        : [student.currentGrade + 1, classroom.name, classroom.id ? index + 1 : '', student.name]);
+    });
+  }
+  return '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+
+export function validateAssignment(students: Student[], classrooms: Classroom[], reduction = 2) {
+  const ids = new Set(students.map(s => s.id));
+  const classIds = new Set(classrooms.map(c => c.id));
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  if (ids.size !== students.length) errors.push('중복 학생 ID가 있습니다. 명단을 다시 불러오세요.');
+  const unassigned = students.filter(s => !s.assignedClassId).length;
+  const invalid = students.filter(s => s.assignedClassId && !classIds.has(s.assignedClassId)).length;
+  if (unassigned) errors.push(`미배정 학생 ${unassigned}명이 있습니다.`);
+  if (invalid) errors.push(`존재하지 않는 반에 배정된 학생 ${invalid}명이 있습니다.`);
+  const loads: number[] = [];
+  const genders = { M: [] as number[], F: [] as number[] };
+  const levels = { A: [] as number[], B: [] as number[], C: [] as number[] };
+  classrooms.forEach(cls => {
+    const members = students.filter(s => s.assignedClassId === cls.id);
+    const active = members.filter(s => !EXCLUDED_CATEGORIES.includes(s.category));
+    const specialEd = active.filter(s => s.category === StudentCategory.SpecialEd).length;
+    loads.push(active.length + specialEd * reduction);
+    for (const gender of ['M', 'F'] as const) genders[gender].push(active.filter(s => s.gender === gender).length);
+    for (const level of ['A', 'B', 'C'] as const) levels[level].push(active.filter(s => s.level === level).length);
+    const givenNames = members.map(s => s.name.length > 1 ? s.name.slice(1) : s.name);
+    if (new Set(givenNames).size < givenNames.length) warnings.push(`${cls.name}: 같은 이름 학생의 분리 조건을 확인하세요.`);
+    const groups = members.map(s => s.separationGroup).filter(Boolean);
+    if (new Set(groups).size < groups.length) warnings.push(`${cls.name}: 분리그룹 학생이 같은 반에 있습니다. 조건 충족이 불가능한지 확인하세요.`);
+  });
+  const spread = (values: number[]) => values.length ? Math.max(...values) - Math.min(...values) : 0;
+  if (spread(loads) > 2) warnings.push('지원 감축을 반영한 학급별 인원 차이가 2명을 넘습니다.');
+  if (Object.values(genders).some(values => spread(values) > 2)) warnings.push('학급별 같은 성별 인원 차이가 2명을 넘습니다.');
+  if (Object.values(levels).some(values => spread(values) > 2)) warnings.push('학급별 같은 그룹 인원 차이가 2명을 넘습니다.');
+  if (students.some(s => s.category === StudentCategory.Twin && !s.separationGroup)) warnings.push('분리그룹이 없는 쌍둥이 학생이 있습니다. 실제 형제자매 쌍에 같은 분리그룹 코드를 입력하거나 담당자가 분리 여부를 확인하세요.');
+  return { errors, warnings };
+}
+

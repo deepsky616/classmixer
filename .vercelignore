@@ -1,0 +1,12 @@
+node_modules
+.git
+.env
+.env.*
+*.csv
+*.xlsx
+*.classmixer
+coverage
+tests
+server.mjs
+start.cmd
+

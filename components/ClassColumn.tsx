@@ -9,23 +9,25 @@ interface Props {
   classroom: Classroom;
   students: Student[];
   highlightDuplicates: boolean;
+  privacyMode?: boolean;
+  specialEdReduction?: number;
 }
 
-export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDuplicates }) => {
+export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDuplicates, privacyMode = true, specialEdReduction = 2 }) => {
   const { setNodeRef, isOver } = useDroppable({
     id: classroom.id,
   });
 
   // Sort students by name (Korean "Ga-Na-Da" order - Ascending)
   const sortedStudents = useMemo(() => {
-    return [...students].sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-  }, [students]);
+    return [...students].sort((a, b) => privacyMode ? a.id.localeCompare(b.id) : a.name.localeCompare(b.name, 'ko'));
+  }, [students, privacyMode]);
 
   // Calculate duplicates LOCALLY within this class
   // Rule: "Same Name" means identical given name (substring(1)), ignoring surname.
   // Returns a Map of GivenName -> ColorIndex
   const duplicateColorMap = useMemo(() => {
-    if (!highlightDuplicates) return new Map<string, number>();
+    if (privacyMode || !highlightDuplicates) return new Map<string, number>();
 
     const givenNameCounts = new Map<string, number>();
     
@@ -44,7 +46,7 @@ export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDup
         }
     });
     return colorMap;
-  }, [students, highlightDuplicates]);
+  }, [students, highlightDuplicates, privacyMode]);
 
   const getDuplicateColorIndex = (name: string) => {
       if (!highlightDuplicates) return undefined;
@@ -56,7 +58,7 @@ export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDup
     <div className="flex flex-col h-full min-w-[280px] w-full max-w-sm">
       <div className="bg-white rounded-t-xl border-t border-x border-gray-200 p-4 shadow-sm z-10">
         <h2 className="text-lg font-bold text-gray-800 text-center mb-2">{classroom.name}</h2>
-        <ClassStatsPanel students={students} />
+        <ClassStatsPanel students={students} privacyMode={privacyMode} specialEdReduction={specialEdReduction} />
       </div>
       
       <div
@@ -76,6 +78,7 @@ export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDup
             <StudentCard 
               key={student.id} 
               student={student} 
+              privacyMode={privacyMode}
               classNumber={classroom.id !== 'unassigned' ? index + 1 : undefined}
               duplicateColorIndex={getDuplicateColorIndex(student.name)}
             />
