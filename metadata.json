@@ -1,5 +1,5 @@
 {
-  "name": "ClassMixer - Smart Class Assignment",
-  "description": "An intelligent classroom arrangement tool for teachers to automatically balance students based on gender, academic level, and special needs.",
+  "name": "ClassMixer - Local Private Class Assignment",
+  "description": "A browser-local class assignment tool. Student records stay on the device; no AI API or credentials required.",
   "requestFramePermissions": []
 }

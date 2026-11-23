@@ -6,9 +6,10 @@ import { CATEGORY_CONFIG, EXCLUDED_CATEGORIES } from '../constants';
 interface Props {
   students: Student[];
   specialEdReduction?: number;
+  privacyMode?: boolean;
 }
 
-export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction = 0 }) => {
+export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction = 0, privacyMode = true }) => {
   const stats = useMemo(() => {
     // Active students are those NOT in the excluded categories
     const active = students.filter(s => !EXCLUDED_CATEGORIES.includes(s.category));
@@ -76,6 +77,8 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
 
   const excludedMaleCount = students.filter(s => EXCLUDED_CATEGORIES.includes(s.category) && s.gender === 'M').length;
   const excludedFemaleCount = students.filter(s => EXCLUDED_CATEGORIES.includes(s.category) && s.gender === 'F').length;
+
+  if (privacyMode) return <div className="bg-slate-50 rounded-lg p-3 text-sm text-center">전체 {students.length}명</div>;
 
   return (
     <div className="bg-gray-50 p-2.5 rounded-lg text-sm border border-gray-100 mb-2 space-y-2">
@@ -184,3 +187,4 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
     </div>
   );
 };
+

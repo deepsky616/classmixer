@@ -1,23 +1,20 @@
-import path from 'path';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig(({ mode }) => {
-    const env = loadEnv(mode, '.', '');
-    return {
-      server: {
-        port: 3000,
-        host: '0.0.0.0',
-      },
-      plugins: [react()],
-      define: {
-        'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-        'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY)
-      },
-      resolve: {
-        alias: {
-          '@': path.resolve(__dirname, '.'),
-        }
-      }
-    };
-});
+const headers = {
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+export default defineConfig(({ command }) => ({
+  // Disable refresh injection in dev: the production CSP intentionally forbids inline scripts and sockets.
+  plugins: command === 'build' ? [react()] : [],
+  // No environment variables or API credentials are exposed to the browser.
+  server: { host: '127.0.0.1', port: 3000, headers, hmr: false },
+  preview: { host: '127.0.0.1', headers },
+  build: { sourcemap: false },
+  test: { include: ['tests/**/*.test.{ts,tsx}'] },
+}));
+

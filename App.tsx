@@ -1,1041 +1,341 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { DndContext, DragOverlay, DragEndEvent, useSensor, useSensors, MouseSensor, TouchSensor } from '@dnd-kit/core';
-import { Upload, Shuffle, RefreshCw, Download, FileSpreadsheet, Info, Settings, Heart, Key, X } from 'lucide-react';
-
-import { Student, Classroom, StudentCategory } from './types';
-import { generateMockStudents, generateClassrooms, autoAssignStudents, autoAssignStudentsWithGemini, parseCSV } from './utils';
-import { TOTAL_CLASSES, TOTAL_STUDENTS_MOCK, EXCLUDED_CATEGORIES } from './constants';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DndContext, DragOverlay, MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { Download, Eye, EyeOff, FileSpreadsheet, Info, RefreshCw, ShieldCheck, Shuffle, Upload, X } from 'lucide-react';
+import type { Student } from './types';
+import { generateClassrooms, generateMockStudents } from './utils';
+import { parseCSV } from './csv';
+import { buildResultCSV, clearLegacyCredentials, csvCell, validateAssignment } from './privacy';
 import { ClassColumn } from './components/ClassColumn';
 import { StudentCard } from './components/StudentCard';
 
 const App: React.FC = () => {
   const [students, setStudents] = useState<Student[]>([]);
-  const [classrooms, setClassrooms] = useState<Classroom[]>([]);
+  const [classCount, setClassCount] = useState(4);
+  const [reduction, setReduction] = useState(2);
+  const [privacyMode, setPrivacyMode] = useState(true);
+  const [highlightDuplicates, setHighlightDuplicates] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [classCount, setClassCount] = useState<number>(TOTAL_CLASSES);
-  const [specialEdReduction, setSpecialEdReduction] = useState<number>(2);
-  const [highlightDuplicates, setHighlightDuplicates] = useState<boolean>(true);
-  const [geminiApiKey, setGeminiApiKey] = useState<string>('');
-  const [geminiModel, setGeminiModel] = useState<'gemini-2.0-flash-exp' | 'gemini-2.5-flash'>('gemini-2.0-flash-exp');
-  const [showApiKeyModal, setShowApiKeyModal] = useState<boolean>(false);
-  const [tempApiKey, setTempApiKey] = useState<string>('');
-  const [isTestingApi, setIsTestingApi] = useState<boolean>(false);
-  const [apiTestResult, setApiTestResult] = useState<{ success: boolean; message: string } | null>(null);
-  const [isAutoAssigning, setIsAutoAssigning] = useState<boolean>(false);
-  const [assignProgress, setAssignProgress] = useState<{ step: string; progress: number } | null>(null);
-  const [showAnalysis, setShowAnalysis] = useState<boolean>(false);
-  const [showInstructionsModal, setShowInstructionsModal] = useState<boolean>(false);
-  const [apiValidated, setApiValidated] = useState<boolean>(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const analysisRef = useRef<HTMLDivElement | null>(null);
-
-  // Load API key from localStorage on mount
-  useEffect(() => {
-    const savedApiKey = localStorage.getItem('gemini_api_key');
-    const savedModel = localStorage.getItem('gemini_model');
-    if (savedApiKey) {
-      setGeminiApiKey(savedApiKey);
-      setApiValidated(true); // assume previously saved key was tested
-    }
-    if (savedModel) setGeminiModel(savedModel as 'gemini-2.0-flash-exp' | 'gemini-2.5-flash');
-  }, []);
-
-  // DnD Sensors
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [credentialsCleared, setCredentialsCleared] = useState(true);
+  const [showAnalysis, setShowAnalysis] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [showExport, setShowExport] = useState(false);
+  const [exportMode, setExportMode] = useState<'code' | 'internal'>('code');
+  const [exportAcknowledged, setExportAcknowledged] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const revision = useRef(0);
+  const workerRef = useRef<Worker | null>(null);
+  const downloadUrls = useRef(new Set<string>());
+  const classrooms = useMemo(() => generateClassrooms(classCount), [classCount]);
+  const validation = useMemo(() => validateAssignment(students, classrooms, reduction), [students, classrooms, reduction]);
+  const activeStudent = students.find(s => s.id === activeId);
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 10 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } })
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } }),
   );
 
-  // Initialize classrooms when classCount changes
-  useEffect(() => {
-    // Only regenerate if the count is valid and positive
-    if (classCount > 0 && classrooms.length !== classCount) {
-        setClassrooms(generateClassrooms(classCount));
-    }
-  }, [classCount]);
-
-  const handleDragStart = (event: any) => {
-    setActiveId(event.active.id);
+  const releaseDownloads = () => {
+    downloadUrls.current.forEach(url => URL.revokeObjectURL(url));
+    downloadUrls.current.clear();
   };
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
+  const cancelPending = () => {
+    revision.current++;
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    setBusy(false);
     setActiveId(null);
-
-    if (over && active.id !== over.id) {
-      const targetClassId = over.id as string;
-      
-      setStudents((prev) => {
-        return prev.map((student) => {
-          if (student.id === active.id) {
-            return { ...student, assignedClassId: targetClassId === 'unassigned' ? null : targetClassId };
-          }
-          return student;
-        });
-      });
-    }
+  };
+  const clearWork = () => {
+    cancelPending();
+    setStudents([]);
+    setPrivacyMode(true);
+    setShowAnalysis(false);
+    setShowExport(false);
+    setExportMode('code');
+    setExportAcknowledged(false);
+    setShowHelp(false);
+    if (inputRef.current) inputRef.current.value = '';
+    releaseDownloads();
+    setCredentialsCleared(clearLegacyCredentials());
+    setStatus('작업 데이터를 비웠습니다. 원본 파일과 이미 다운로드한 파일은 기기에 남습니다.');
   };
 
-  const initializeData = () => {
-    const initialStudents = generateMockStudents(TOTAL_STUDENTS_MOCK);
-    const initialClasses = generateClassrooms(classCount);
-    setStudents(initialStudents);
-    setClassrooms(initialClasses);
+  useEffect(() => {
+    setCredentialsCleared(clearLegacyCredentials());
+    let timer: ReturnType<typeof setTimeout>;
+    const mask = () => {
+      setPrivacyMode(true);
+      setShowAnalysis(false);
+      setShowExport(false);
+      setActiveId(null);
+    };
+    const restartTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(mask, 5 * 60 * 1000);
+    };
+    const onVisibility = () => { if (document.hidden) mask(); };
+    window.addEventListener('blur', mask);
+    document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('pointerdown', restartTimer);
+    document.addEventListener('keydown', restartTimer);
+    restartTimer();
+    return () => {
+      clearTimeout(timer);
+      workerRef.current?.terminate();
+      releaseDownloads();
+      window.removeEventListener('blur', mask);
+      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('pointerdown', restartTimer);
+      document.removeEventListener('keydown', restartTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    if (students.length) window.addEventListener('beforeunload', warnBeforeLeaving);
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
+  }, [students.length]);
+
+  const download = (content: string, filename: string) => {
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8;' }));
+    downloadUrls.current.add(url);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+      downloadUrls.current.delete(url);
+    }, 1000);
   };
 
-  const handleAutoAssign = async () => {
-    if (students.length === 0 || classrooms.length === 0) {
-        alert("학생 데이터와 학급 정보가 필요합니다.");
-        return;
-    }
-    if (!geminiApiKey || !apiValidated) {
-        alert('Gemini API 키를 입력하고 "테스트 후 저장"으로 정상 작동을 확인한 뒤 자동 분반을 실행하세요.');
-        setShowApiKeyModal(true);
-        return;
-    }
+  const downloadTemplate = () => download(
+    '\uFEFF' + [
+      ['현학년', '현학급-현번호', '이름', '성별(남/여)', '그룹(A/B/C)', '비고(전출/유예/면제/유급/도움/학습/쌍둥이/가정/관계/적응)', '분리그룹'],
+      ['3', '1-1', '예시학생가', '남', 'A', '', ''],
+      ['3', '1-2', '예시학생나', '여', 'B', '', ''],
+    ].map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n',
+    '반편성_양식.csv',
+  );
 
-    setIsAutoAssigning(true);
-    setAssignProgress({ step: '초기화 중...', progress: 0 });
-    console.log('🚀 Starting auto-assign...');
-    console.log('📊 Students:', students.length);
-    console.log('🏫 Classrooms:', classrooms.length);
-    console.log('🔑 API Key present:', !!geminiApiKey);
-    console.log('🤖 Model:', geminiModel);
-
+  const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    cancelPending();
+    const currentRevision = revision.current;
+    setBusy(true);
+    setShowAnalysis(false);
+    setShowExport(false);
+    setPrivacyMode(true);
+    setStatus('기기 안에서 CSV를 읽는 중입니다.');
     try {
-      let assigned: Student[];
-
-      if (geminiApiKey) {
-        console.log('🌟 Using Gemini API for assignment...');
-        setAssignProgress({ step: 'Gemini AI에 요청 전송 중...', progress: 20 });
-
-        await new Promise(resolve => setTimeout(resolve, 500)); // Visual feedback
-
-        setAssignProgress({ step: 'AI가 학생 데이터 분석 중...', progress: 40 });
-
-        // Use Gemini API if key is available
-        assigned = await autoAssignStudentsWithGemini(
-          students,
-          classrooms,
-          specialEdReduction,
-          geminiApiKey,
-          geminiModel
-        );
-
-        setAssignProgress({ step: '분반 결과 처리 중...', progress: 80 });
-        console.log('✅ Gemini API assignment completed');
-      } else {
-        console.log('🔧 Using local algorithm for assignment...');
-        setAssignProgress({ step: '학생 데이터 분석 중...', progress: 20 });
-
-        await new Promise(resolve => setTimeout(resolve, 300));
-        setAssignProgress({ step: '성별 및 학력 균형 계산 중...', progress: 40 });
-
-        await new Promise(resolve => setTimeout(resolve, 300));
-        setAssignProgress({ step: '동명이인 검사 중...', progress: 60 });
-
-        // Fallback to local algorithm
-        assigned = autoAssignStudents(students, classrooms, specialEdReduction);
-
-        setAssignProgress({ step: '최종 검증 중...', progress: 80 });
-        console.log('✅ Local assignment completed');
-      }
-
-      await new Promise(resolve => setTimeout(resolve, 300));
-      setAssignProgress({ step: '완료!', progress: 100 });
-
-      console.log('📝 Assigned students:', assigned.length);
-      setStudents(assigned);
-
-      // Close progress modal after a short delay
-      setTimeout(() => {
-        setAssignProgress(null);
-        alert('자동 분반이 완료되었습니다!');
-      }, 800);
+      const parsed = await parseCSV(file);
+      if (revision.current !== currentRevision) return;
+      setStudents(parsed);
+      setStatus(`${parsed.length}명을 불러왔습니다. 자동 분반을 실행하세요.`);
     } catch (error) {
-      console.error('❌ Auto-assign error:', error);
-      console.error('Error details:', {
-        message: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined,
-        fullError: error
-      });
-      setAssignProgress(null);
-      alert(error instanceof Error ? error.message : '자동 분반 중 오류가 발생했습니다.');
+      if (revision.current !== currentRevision) return;
+      setStatus(error instanceof Error ? error.message : 'CSV를 읽지 못했습니다. 양식을 확인하세요.');
     } finally {
-      setIsAutoAssigning(false);
-      console.log('🏁 Auto-assign process finished');
+      if (revision.current === currentRevision) setBusy(false);
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      try {
-        const parsedStudents = await parseCSV(file);
-        setStudents(parsedStudents);
-        // Ensure classrooms exist
-        if(classrooms.length === 0) setClassrooms(generateClassrooms(classCount));
-      } catch (err) {
-        console.error(err);
-        alert("파일 읽기 실패. CSV 형식을 확인해주세요.");
-      }
-    }
-  };
-
-  const downloadCSVTemplate = () => {
-    const header = "현학년,현학급-현번호,이름,성별(남/여),그룹(A/B/C),비고(전출/유예/면제/유급/도움/학습/쌍둥이/가정/관계/적응)\n";
-    const example = "3,1-15,홍길동,남,A,\n3,1-16,김철수,남,B,전출\n3,2-01,이영희,여,A,쌍둥이\n3,2-02,박민수,남,C,가정환경\n3,3-10,최자두,여,B,도움반\n3,3-11,정수민,여,C,학습부진";
-    const bom = '\uFEFF';
-    const blob = new Blob([bom + header + example], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = '분반_학생명단_양식.csv';
-    link.click();
-  };
-
-  const downloadResult = () => {
-    let csvContent = "진급학년,진급반,진급번호,이름,성별,현학급-현번호\n";
-    
-    classrooms.forEach((cls) => {
-        const classStudents = students.filter(s => s.assignedClassId === cls.id);
-        // Sort by Name (Ga-Na-Da)
-        classStudents.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-        
-        classStudents.forEach((s, index) => {
-            const nextGrade = (s.currentGrade || 0) + 1;
-            const nextClass = cls.name; 
-            const nextNumber = index + 1;
-            const currentInfo = `${s.currentClass}-${s.currentNumber}`;
-            const genderDisplay = s.gender === 'M' ? '남' : '여';
-            
-            csvContent += `${nextGrade},${nextClass},${nextNumber},${s.name},${genderDisplay},${currentInfo}\n`;
-        });
-    });
-
-    const unassigned = students.filter(s => !s.assignedClassId);
-    if (unassigned.length > 0) {
-        unassigned.forEach(s => {
-             const nextGrade = (s.currentGrade || 0) + 1;
-             const currentInfo = `${s.currentClass}-${s.currentNumber}`;
-             const genderDisplay = s.gender === 'M' ? '남' : '여';
-             csvContent += `${nextGrade},미배정,,${s.name},${genderDisplay},${currentInfo}\n`;
-        });
-    }
-
-    const bom = '\uFEFF';
-    const blob = new Blob([bom + csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = '진급반편성_결과.csv';
-    link.click();
-  };
-
-  const handleClassCountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    // Allow empty string to let user backspace
-    if (val === '') {
-        setClassCount(0); 
-        return;
-    }
-    const num = parseInt(val);
-    if (!isNaN(num)) {
-        setClassCount(num);
-    }
-  };
-
-  const handleClassCountBlur = () => {
-      // Validate on blur
-      if (classCount < 2) setClassCount(2);
-      if (classCount > 30) setClassCount(30); // Reasonable limit
-  };
-
-  const handleSpecialEdReductionChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = parseInt(e.target.value);
-    if (!isNaN(val) && val >= 0) {
-        setSpecialEdReduction(val);
-    }
-  };
-
-  const handleTestAndSaveApiKey = async () => {
-    if (!tempApiKey.trim()) {
-      setApiTestResult({ success: false, message: 'API 키를 입력해주세요.' });
-      return;
-    }
-
-    setIsTestingApi(true);
-    setApiTestResult(null);
-
+  const autoAssign = () => {
+    if (!students.length) return;
+    cancelPending();
+    const currentRevision = revision.current;
+    setBusy(true);
+    setStatus('외부 전송 없이 이 브라우저에서 분반을 계산하는 중입니다.');
     try {
-      // Test API with a simple request
-      const { GoogleGenerativeAI } = await import('@google/generative-ai');
-      const genAI = new GoogleGenerativeAI(tempApiKey);
-      const model = genAI.getGenerativeModel({ model: geminiModel });
-
-      const testPrompt = "Say 'Hello' in one word.";
-      const result = await model.generateContent(testPrompt);
-      const response = await result.response;
-
-      if (response.text()) {
-        // Success - save the key
-        localStorage.setItem('gemini_api_key', tempApiKey);
-        localStorage.setItem('gemini_model', geminiModel);
-        setGeminiApiKey(tempApiKey);
-        setApiValidated(true);
-        setApiTestResult({ success: true, message: 'API 키가 정상적으로 작동합니다!' });
-
-        // Close modal after 1.5 seconds
-        setTimeout(() => {
-          setShowApiKeyModal(false);
-          setTempApiKey('');
-          setApiTestResult(null);
-        }, 1500);
-      } else {
-        throw new Error('API 응답이 올바르지 않습니다.');
-      }
-    } catch (error: any) {
-      console.error('API Test Error:', error);
-      let errorMessage = 'API 키가 유효하지 않습니다.';
-
-      if (error?.message?.includes('API_KEY_INVALID')) {
-        errorMessage = 'API 키가 올바르지 않습니다. 다시 확인해주세요.';
-      } else if (error?.message?.includes('quota')) {
-        errorMessage = 'API 할당량이 초과되었습니다.';
-      } else if (error?.message?.includes('network')) {
-        errorMessage = '네트워크 오류가 발생했습니다.';
-      }
-
-      setApiValidated(false);
-      setApiTestResult({ success: false, message: errorMessage });
-    } finally {
-      setIsTestingApi(false);
-    }
-  };
-
-  const handleModelChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const model = e.target.value as 'gemini-2.0-flash-exp' | 'gemini-2.5-flash';
-    setGeminiModel(model);
-    // Model will be saved together with API key during testing
-  };
-
-  const activeStudent = activeId ? students.find(s => s.id === activeId) : null;
-  
-  // Logic to determine if the dragging student is a duplicate in their current class
-  // Rule: Same Given Name (substring(1))
-  const isDraggingDuplicate = useMemo(() => {
-    if (!activeStudent || !highlightDuplicates) return false;
-    const classMates = students.filter(s => s.assignedClassId === activeStudent.assignedClassId);
-    const activeGivenName = activeStudent.name.length > 1 ? activeStudent.name.substring(1) : activeStudent.name;
-
-    const sameNameCount = classMates.filter(s => {
-        const given = s.name.length > 1 ? s.name.substring(1) : s.name;
-        return given === activeGivenName;
-    }).length;
-
-    return sameNameCount > 1;
-  }, [activeStudent, students, highlightDuplicates]);
-
-  // Post-assignment analysis for load, duplicates, and recommendations
-  const assignmentAnalysis = useMemo(() => {
-    if (students.length === 0 || classrooms.length === 0) return null;
-
-    const specialEdPenalty = Math.max(0, specialEdReduction);
-    const remarkLabels: Record<StudentCategory, string> = {
-      [StudentCategory.Normal]: '일반',
-      [StudentCategory.Twin]: '쌍둥이',
-      [StudentCategory.LearningDiff]: '학습부진',
-      [StudentCategory.SpecialEd]: '도움반',
-      [StudentCategory.TransferOut]: '전출',
-      [StudentCategory.Deferral]: '유예',
-      [StudentCategory.Exemption]: '면제',
-      [StudentCategory.Retention]: '유급',
-      [StudentCategory.FamilyEnv]: '가정환경',
-      [StudentCategory.PeerRel]: '급우관계',
-      [StudentCategory.Adaptability]: '환경적응',
-    };
-
-    const remarkTargets = [
-      StudentCategory.LearningDiff,
-      StudentCategory.FamilyEnv,
-      StudentCategory.PeerRel,
-      StudentCategory.Adaptability,
-      StudentCategory.Twin,
-    ];
-
-    const perClass = classrooms.map((cls) => {
-      const classStudents = students.filter((s) => s.assignedClassId === cls.id);
-      const active = classStudents.filter((s) => !EXCLUDED_CATEGORIES.includes(s.category));
-      const specialEdCount = active.filter((s) => s.category === StudentCategory.SpecialEd).length;
-      const effectiveLoad = active.length + specialEdCount * specialEdPenalty;
-
-      const givenNameCounts = new Map<string, number>();
-      active.forEach((s) => {
-        const given = s.name.length > 1 ? s.name.substring(1) : s.name;
-        givenNameCounts.set(given, (givenNameCounts.get(given) || 0) + 1);
-      });
-      const duplicateNames = Array.from(givenNameCounts.entries())
-        .filter(([, count]) => count > 1)
-        .map(([name, count]) => ({ name, count }));
-
-      const male = active.filter((s) => s.gender === 'M').length;
-      const female = active.length - male;
-
-      const remarkCounts = remarkTargets
-        .map((cat) => ({
-          cat,
-          label: remarkLabels[cat],
-          count: active.filter((s) => s.category === cat).length,
-        }))
-        .filter((r) => r.count > 0);
-
-      return {
-        id: cls.id,
-        name: cls.name,
-        activeCount: active.length,
-        effectiveLoad,
-        specialEdCount,
-        male,
-        female,
-        duplicateNames,
-        remarkCounts,
+      const worker = new Worker(new URL('./assignment.worker.ts', import.meta.url), { type: 'module' });
+      workerRef.current = worker;
+      worker.onmessage = (event: MessageEvent<{ students?: Student[]; failed?: boolean }>) => {
+        if (revision.current !== currentRevision) return;
+        worker.terminate();
+        workerRef.current = null;
+        setBusy(false);
+        const result = event.data.students;
+        const originalIds = new Set(students.map(s => s.id));
+        if (event.data.failed || !result || result.length !== students.length ||
+            result.some(s => !originalIds.has(s.id)) ||
+            validateAssignment(result, classrooms, reduction).errors.length) {
+          setStatus('분반 결과 검증에 실패했습니다. 기존 명단을 유지합니다.');
+          return;
+        }
+        setStudents(result);
+        setStatus('로컬 분반이 완료되었습니다. 검증 결과를 확인한 뒤 담당자가 최종 확정하세요.');
       };
-    });
-
-    const effectiveLoads = perClass.map((c) => c.effectiveLoad);
-    const minLoad = Math.min(...effectiveLoads);
-    const maxLoad = Math.max(...effectiveLoads);
-    const avgLoad = effectiveLoads.reduce((a, b) => a + b, 0) / effectiveLoads.length;
-    const maxDisplayLoad = Math.max(1, maxLoad);
-
-    const recommendations: string[] = [];
-
-    const overloadedSpecialEd = perClass.filter((c) => c.specialEdCount > 0 && c.effectiveLoad > minLoad + 1);
-    overloadedSpecialEd.forEach((c) => {
-      const diff = Math.max(1, Math.round(c.effectiveLoad - minLoad));
-      recommendations.push(`${c.name}에 도움반 ${c.specialEdCount}명 포함. 감축값 ${specialEdReduction} 적용을 위해 약 ${diff}명 다른 반으로 이동 추천`);
-    });
-
-    const duplicateAlerts = perClass.filter((c) => c.duplicateNames.length > 0);
-    duplicateAlerts.forEach((c) => {
-      const names = c.duplicateNames.map((d) => `${d.name}(${d.count})`).join(', ');
-      recommendations.push(`${c.name}에 동명이인 ${names} 존재 → 다른 반으로 분산`);
-    });
-
-    const genderSkew = perClass.filter((c) => Math.abs(c.male - c.female) >= 3);
-    genderSkew.forEach((c) => {
-      recommendations.push(`${c.name} 성비 불균형 (남 ${c.male}, 여 ${c.female}) → 한두 명 교환하면 균형`);
-    });
-
-    if (recommendations.length === 0) {
-      recommendations.push('큰 불균형이 없습니다. 동명이인과 도움반 총학생수만 최종 확인하세요.');
+      worker.onerror = () => {
+        if (revision.current !== currentRevision) return;
+        worker.terminate();
+        workerRef.current = null;
+        setBusy(false);
+        setStatus('분반 계산에 실패했습니다. 기존 명단을 유지합니다.');
+      };
+      worker.postMessage({ students, classrooms, reduction });
+    } catch {
+      setBusy(false);
+      setStatus('이 브라우저에서 분반 작업을 시작하지 못했습니다. 최신 브라우저를 사용하세요.');
     }
+  };
 
-    return {
-      perClass,
-      avgEffectiveLoad: Number(avgLoad.toFixed(1)),
-      loadSpread: Number((maxLoad - minLoad).toFixed(1)),
-      minEffectiveLoad: minLoad,
-      maxEffectiveLoad: maxDisplayLoad,
-      recommendations,
-    };
-  }, [students, classrooms, specialEdReduction]);
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    setActiveId(null);
+    if (busy || !over || !['unassigned', ...classrooms.map(c => c.id)].includes(String(over.id))) return;
+    setStudents(prev => prev.map(s => s.id === active.id
+      ? { ...s, assignedClassId: over.id === 'unassigned' ? null : String(over.id) } : s));
+    setStatus('수동 배정을 반영했습니다. 검증 결과를 다시 확인하세요.');
+  };
 
-  const handleToggleAnalysis = () => {
-    if (!assignmentAnalysis || students.length === 0) {
-      alert('분석을 보려면 학생 데이터를 불러오거나 분반을 실행하세요.');
-      return;
-    }
-    setShowAnalysis((prev) => !prev);
+  const changeClassCount = (value: number) => {
+    if (!Number.isInteger(value) || value < 2 || value > 30) return;
+    cancelPending();
+    setClassCount(value);
+    setStudents(prev => prev.map(s => ({ ...s, assignedClassId: null })));
+    setStatus('진급 반 수를 변경하여 기존 배정을 해제했습니다. 자동 분반을 다시 실행하세요.');
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-bold text-lg">
-                C
-            </div>
-            <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-600 to-violet-600">
-              ClassMixer
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setShowInstructionsModal(true)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg border bg-white border-slate-200 hover:bg-slate-50 text-slate-700 transition-colors"
-              title="사용 방법 안내 열기"
-            >
-              <Info size={14} />
-              <span className="text-xs font-medium">사용법</span>
-            </button>
-
-            {/* Gemini API Settings Button */}
-            <button
-              onClick={() => {
-                setTempApiKey(geminiApiKey);
-                setShowApiKeyModal(true);
-                setApiTestResult(null);
-              }}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border transition-colors ${
-                geminiApiKey
-                  ? 'bg-green-50 border-green-200 text-green-700 hover:bg-green-100'
-                  : 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
-              }`}
-              title="Gemini API 설정"
-            >
-              <Key size={14} />
-              <span className="text-xs font-medium">{geminiApiKey ? 'API 연결됨' : 'API 설정'}</span>
-            </button>
-
-            {/* Class Count Control */}
-             <div className="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 mr-2">
-                <Settings size={14} className="text-slate-500" />
-                <span className="text-xs font-medium text-slate-600">진급 반 수:</span>
-                <input
-                    type="number"
-                    min="1"
-                    max="30"
-                    value={classCount || ''}
-                    onChange={handleClassCountChange}
-                    onBlur={handleClassCountBlur}
-                    className="w-12 text-sm text-center bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-             </div>
-
-             {/* Special Ed Reduction Control */}
-             <div className="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 mr-2" title="도움반 학생 1명당 일반 학생 몇 명분을 감축할지 설정">
-                <Heart size={14} className="text-rose-500" />
-                <span className="text-xs font-medium text-slate-600">도움반 감축:</span>
-                <input 
-                    type="number" 
-                    min="0" 
-                    max="10"
-                    value={specialEdReduction} 
-                    onChange={handleSpecialEdReductionChange}
-                    className="w-10 text-sm text-center bg-white border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-             </div>
-
-             {/* Highlight Duplicates Toggle */}
-             <label className="flex items-center gap-2 cursor-pointer bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 mr-2 select-none hover:bg-slate-200 transition-colors">
-                <input 
-                    type="checkbox" 
-                    checked={highlightDuplicates} 
-                    onChange={(e) => setHighlightDuplicates(e.target.checked)}
-                    className="rounded text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5 cursor-pointer accent-indigo-600"
-                />
-                <span className="text-xs font-medium text-slate-600">동명이인 강조</span>
-             </label>
-
-             <input 
-                type="file" 
-                accept=".csv" 
-                ref={fileInputRef} 
-                className="hidden" 
-                onChange={handleFileUpload}
-            />
-            
-            {students.length === 0 ? (
-                <>
-                    <button 
-                        onClick={() => fileInputRef.current?.click()}
-                        className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 text-sm font-medium transition-colors"
-                    >
-                        <Upload size={16} /> CSV 업로드
-                    </button>
-                    <button 
-                        onClick={initializeData}
-                        className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-medium transition-colors shadow-sm"
-                    >
-                        <RefreshCw size={16} /> 예시 데이터 생성
-                    </button>
-                     <button 
-                        onClick={downloadCSVTemplate}
-                        className="flex items-center gap-2 px-3 py-2 text-slate-500 hover:text-slate-700 text-xs font-medium border border-transparent hover:border-slate-200 rounded-lg"
-                        title="엑셀(CSV) 업로드 양식 다운로드"
-                    >
-                        <FileSpreadsheet size={14} /> 양식 받기
-                    </button>
-                </>
-            ) : (
-                <>
-                     <div className="text-sm text-slate-500 mr-4 font-medium hidden sm:block">
-                        총 학생: <span className="text-slate-900">{students.length}명</span>
-                     </div>
-                    <button
-                        onClick={handleAutoAssign}
-                        disabled={isAutoAssigning}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-md ${
-                          isAutoAssigning
-                            ? 'bg-slate-400 cursor-not-allowed'
-                            : 'bg-indigo-600 text-white hover:bg-indigo-700 active:transform active:scale-95'
-                        }`}
-                    >
-                        <Shuffle size={16} className={isAutoAssigning ? 'animate-spin' : ''} />
-                        {isAutoAssigning ? '분반 중...' : '자동 분반 실행'}
-                    </button>
-                    <button
-                        onClick={downloadResult}
-                        className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 text-sm font-medium transition-colors shadow-md"
-                    >
-                        <Download size={16} /> 결과 다운로드
-                    </button>
-                    <button
-                        onClick={handleToggleAnalysis}
-                        className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 text-sm font-medium transition-colors"
-                        title="분반 분석 패널을 열거나 숨깁니다"
-                    >
-                        <Info size={16} />
-                        {showAnalysis ? '분석 숨기기' : '분석 보기'}
-                    </button>
-                    <button 
-                        onClick={() => { setStudents([]); }}
-                        className="flex items-center gap-2 px-3 py-2 text-slate-400 hover:text-red-500 text-sm font-medium transition-colors"
-                    >
-                        초기화
-                    </button>
-                </>
-            )}
-          </div>
+    <div className="min-h-screen flex flex-col text-slate-900">
+      <header className="bg-white border-b border-slate-200 shadow-sm no-print">
+        <div className="max-w-screen-2xl mx-auto p-4 flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-bold text-indigo-700 mr-auto">ClassMixer</h1>
+          <span className="flex items-center gap-2 rounded-lg bg-emerald-50 text-emerald-800 px-3 py-2 text-sm"><ShieldCheck size={18} /> 로컬 전용 · API 키 불필요</span>
+          <button className="control" onClick={() => setShowHelp(true)}><Info size={16} /> 사용법</button>
+          <button className="control" aria-pressed={privacyMode} onClick={() => {
+            setPrivacyMode(prev => !prev); setShowAnalysis(false); setActiveId(null);
+          }}>
+            {privacyMode ? <EyeOff size={16} /> : <Eye size={16} />}
+            {privacyMode ? '개인정보 가림 켜짐' : '개인정보 가림 꺼짐'}
+          </button>
+        </div>
+        <div className="max-w-screen-2xl mx-auto px-4 pb-4 flex flex-wrap gap-3 items-center">
+          <label className="control">진급 반 수
+            <input aria-label="진급 반 수" type="number" min={2} max={30} value={classCount}
+              onChange={e => changeClassCount(Number(e.target.value))} className="w-16 rounded border p-1" />
+          </label>
+          <label className="control">지원 감축
+            <input aria-label="지원 감축" type="number" min={0} max={10} value={reduction}
+              onChange={e => {
+                const value = Number(e.target.value);
+                if (!Number.isInteger(value) || value < 0 || value > 10) return;
+                cancelPending(); setReduction(value);
+                setStatus('감축값을 변경했습니다. 새 기준으로 자동 분반을 다시 실행하세요.');
+              }} className="w-14 rounded border p-1" />
+          </label>
+          <label className="control">
+            <input type="checkbox" checked={highlightDuplicates} onChange={e => setHighlightDuplicates(e.target.checked)} />
+            동명이인 강조
+          </label>
+          <input ref={inputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={upload} aria-label="학생 CSV 파일" />
+          <button className="control" disabled={busy} onClick={() => inputRef.current?.click()}><Upload size={16} /> CSV 불러오기</button>
+          <button className="control" disabled={busy} onClick={() => {
+            cancelPending(); setStudents(generateMockStudents(100)); setPrivacyMode(true); setShowAnalysis(false); setShowExport(false);
+            setStatus('가상 학생 100명을 생성했습니다. 자동 분반을 실행하세요.');
+          }}><RefreshCw size={16} /> 예시 데이터 생성</button>
+          <button className="control" onClick={downloadTemplate}><FileSpreadsheet size={16} /> 양식 받기</button>
+          <button className="control bg-indigo-600 text-white" disabled={busy || !students.length} onClick={autoAssign}>
+            <Shuffle size={16} /> {busy ? '처리 중…' : '자동 분반 실행'}
+          </button>
+          <button className="control" disabled={busy || !students.length || !!validation.errors.length} onClick={() => {
+            setExportMode('code'); setExportAcknowledged(false); setShowExport(true);
+          }}><Download size={16} /> 결과 다운로드</button>
+          <button className="control text-red-700" onClick={clearWork}>작업 종료 · 데이터 비우기</button>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-x-auto p-6">
-        <DndContext 
-            sensors={sensors} 
-            onDragStart={handleDragStart} 
-            onDragEnd={handleDragEnd}
-        >
-            <div className="flex gap-6 min-w-max mx-auto justify-center">
-                {classrooms.length > 0 && students.some(s => s.assignedClassId === null) && (
-                    <ClassColumn 
-                        classroom={{ id: 'unassigned', name: '미배정 학생' }} 
-                        students={students.filter(s => s.assignedClassId === null)} 
-                        highlightDuplicates={highlightDuplicates}
-                    />
-                )}
+      <section className="max-w-screen-2xl w-full mx-auto px-4 pt-4 space-y-3 no-print">
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-sm text-emerald-900">
+          학생 명단은 외부로 전송하거나 자동 저장하지 않습니다. 새로고침하거나 창을 닫으면 작업은 사라집니다.
+          가림 모드는 화면 노출을 줄이는 기능이며, 탭을 벗어나거나 5분 동안 조작하지 않으면 자동으로 켜집니다.
+        </div>
+        {!credentialsCleared && <div role="alert" className="bg-amber-50 border border-amber-300 rounded-xl p-4">
+          브라우저 설정으로 기존 API 키 저장소를 지우지 못했습니다. 이전에 사용한 키는 발급처에서 폐기하고 이 사이트의 저장 데이터를 삭제하세요.
+          <button className="control mt-2" onClick={() => setCredentialsCleared(clearLegacyCredentials())}>기존 키 저장소 정리 재시도</button>
+        </div>}
+        <p role="status" className="text-sm text-slate-700 min-h-5">{status}</p>
+        {students.length > 0 && <div className="rounded-xl border bg-white p-4 text-sm space-y-2">
+          <p>전체 {students.length}명 · 배정 {students.filter(s => s.assignedClassId).length}명 · 미배정 {students.filter(s => !s.assignedClassId).length}명</p>
+          {validation.errors.map(error => <p key={error} className="text-amber-800">{error}</p>)}
+          <p>검토할 배정 조건 {validation.warnings.length}개. 최종 결과는 담당자가 확인하세요.</p>
+          <button className="control" disabled={privacyMode} onClick={() => setShowAnalysis(prev => !prev)}>
+            {privacyMode ? '상세 검증은 가림 해제 후 확인' : showAnalysis ? '상세 검증 닫기' : '상세 검증 보기'}
+          </button>
+          {showAnalysis && !privacyMode && <ul className="list-disc pl-5 space-y-1">
+            {validation.warnings.length ? validation.warnings.map(w => <li key={w}>{w}</li>) : <li>현재 검사 항목에서 큰 불균형이 없습니다.</li>}
+          </ul>}
+        </div>}
+      </section>
 
-                {classrooms.map((cls) => (
-                    <ClassColumn 
-                        key={cls.id} 
-                        classroom={cls} 
-                        students={students.filter(s => s.assignedClassId === cls.id)} 
-                        highlightDuplicates={highlightDuplicates}
-                    />
-                ))}
+      <main className="flex-1 overflow-x-auto p-4 student-board">
+        {!students.length ? <div className="max-w-2xl mx-auto my-12 bg-white border rounded-2xl p-8 space-y-4">
+          <h2 className="text-xl font-bold">학생 명단을 기기 안에서 처리하세요</h2>
+          <p>양식에 맞춘 CSV를 불러온 뒤 자동 분반을 실행하세요. API 키와 인터넷을 통한 AI 요청이 필요하지 않습니다.</p>
+          <p className="text-sm text-slate-600">이름·성별·그룹과 필요한 분류만 사용하세요. 주민등록번호, 연락처, 상담 기록, 상세한 가정 사정은 입력하지 마세요.</p>
+          <p className="text-sm text-slate-600">인터넷을 끊고 사용하려면 로컬 실행 배포본을 이용하세요. 웹페이지를 처음 여는 과정에는 호스팅 접속 기록이 남을 수 있습니다.</p>
+        </div> :
+          <DndContext sensors={sensors} onDragStart={e => !busy && setActiveId(String(e.active.id))} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
+            <div className="flex gap-5 min-w-max justify-center" aria-busy={busy}>
+              <ClassColumn classroom={{ id: 'unassigned', name: '미배정 학생' }}
+                students={students.filter(s => !s.assignedClassId)} privacyMode={privacyMode}
+                highlightDuplicates={highlightDuplicates && !privacyMode} specialEdReduction={reduction} />
+              {classrooms.map(cls => <ClassColumn key={cls.id} classroom={cls}
+                students={students.filter(s => s.assignedClassId === cls.id)} privacyMode={privacyMode}
+                highlightDuplicates={highlightDuplicates && !privacyMode} specialEdReduction={reduction} />)}
             </div>
-
-            <DragOverlay>
-                {activeStudent ? <StudentCard student={activeStudent} duplicateColorIndex={isDraggingDuplicate ? 0 : undefined} /> : null}
-            </DragOverlay>
-        </DndContext>
-
-        {/* Analysis Modal */}
-        {showAnalysis && assignmentAnalysis && (
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-            <div ref={analysisRef} className="bg-white rounded-2xl shadow-2xl max-w-6xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-xl font-bold text-slate-800">분반 분석</h3>
-                  <p className="text-sm text-slate-500">도움반 감축 {specialEdReduction}명 기준 유효 총학생수와 동명이인 현황을 확인하세요.</p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="text-sm text-slate-600">
-                    평균 유효총학생수 <span className="font-semibold text-slate-800">{assignmentAnalysis.avgEffectiveLoad}</span>명
-                    <span className="text-slate-400 mx-1">·</span>
-                    편차 <span className="font-semibold text-slate-800">{assignmentAnalysis.loadSpread}</span>명
-                  </div>
-                  <button
-                    onClick={() => setShowAnalysis(false)}
-                    className="text-slate-400 hover:text-slate-600"
-                    aria-label="분석 닫기"
-                  >
-                    <X size={20} />
-                  </button>
-                </div>
-              </div>
-
-              <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
-                <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
-                  {assignmentAnalysis.perClass.map((cls) => (
-                      <div key={cls.id} className="border border-slate-200 rounded-lg p-3 bg-slate-50/70">
-                          <div className="flex items-center justify-between mb-1">
-                              <span className="font-semibold text-slate-800">{cls.name}</span>
-                              <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명</span>
-                          </div>
-                          <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
-                              <span>실총학생수 {cls.activeCount}명</span>
-                              <span className="text-rose-600 font-medium">도움 {cls.specialEdCount}명</span>
-                              <span className="text-blue-600">남 {cls.male}</span>
-                              <span className="text-pink-600">여 {cls.female}</span>
-                          </div>
-                          {cls.duplicateNames.length > 0 && (
-                              <div className="mt-1 text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded px-2 py-1">
-                                  동명이인: {cls.duplicateNames.map((d) => `${d.name}×${d.count}`).join(', ')}
-                              </div>
-                          )}
-                      </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
-                  <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-2">
-                          <Info size={16} className="text-indigo-500" />
-                          <h4 className="font-semibold text-slate-800 text-sm">그래프 요약</h4>
-                      </div>
-                      <span className="text-[11px] text-slate-500">막대 길이: 유효 총학생수 기준</span>
-                  </div>
-                  <div className="space-y-2">
-                      {assignmentAnalysis.perClass
-                        .slice()
-                        .sort((a, b) => b.effectiveLoad - a.effectiveLoad)
-                        .map((cls) => {
-                          const width = Math.max(5, Math.round((cls.effectiveLoad / assignmentAnalysis.maxEffectiveLoad) * 100));
-                          return (
-                            <div key={cls.id} className="space-y-1">
-                              <div className="flex items-center justify-between text-xs text-slate-600">
-                                <span className="font-medium text-slate-800">{cls.name}</span>
-                                <span className="text-[11px] text-slate-500">유효 {cls.effectiveLoad}명 / 실총학생수 {cls.activeCount}명</span>
-                              </div>
-                              <div className="h-3 bg-slate-100 rounded-full overflow-hidden">
-                                <div
-                                  className="h-full bg-gradient-to-r from-indigo-500 to-violet-500"
-                                  style={{ width: `${width}%` }}
-                                />
-                              </div>
-                              <div className="flex gap-2 text-[11px] text-slate-500">
-                                <span className="text-rose-600">도움 {cls.specialEdCount}</span>
-                                <span className="text-blue-600">남 {cls.male}</span>
-                                <span className="text-pink-600">여 {cls.female}</span>
-                              </div>
-                              {cls.remarkCounts.length > 0 && (
-                                <div className="flex flex-wrap gap-1 text-[10px] text-slate-600">
-                                  {cls.remarkCounts.map((r) => (
-                                    <span
-                                      key={`${cls.id}-${r.cat}`}
-                                      className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-100"
-                                    >
-                                      {r.label} {r.count}명
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                  </div>
-              </div>
-
-              <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
-                  <div className="flex items-center gap-2 mb-2">
-                      <Info size={16} className="text-indigo-500" />
-                      <h4 className="font-semibold text-slate-800 text-sm">추천 사항</h4>
-                  </div>
-                  <ul className="list-disc list-inside text-sm text-slate-600 space-y-1">
-                      {assignmentAnalysis.recommendations.map((rec, idx) => (
-                          <li key={idx}>{rec}</li>
-                      ))}
-                  </ul>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {students.length === 0 && (
-            <div className="max-w-3xl mx-auto mt-12 text-center space-y-4">
-                <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto text-indigo-400">
-                    <Upload size={36} />
-                </div>
-                <div>
-                    <h3 className="text-2xl font-bold text-slate-800 mb-2">분반 데이터를 불러와주세요</h3>
-                    <p className="text-slate-500 max-w-md mx-auto">
-                        CSV 업로드나 예시 데이터 생성 후, 상단의 <strong>사용법</strong> 버튼을 눌러 단계별 안내를 확인하세요.
-                    </p>
-                </div>
-            </div>
-        )}
-
-        {showInstructionsModal && (
-            <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-              <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-xl font-bold text-slate-800">📚 ClassMixer 사용 방법</h3>
-                    <p className="text-sm text-slate-500">자동 분반부터 결과 다운로드까지 단계별로 따라하세요.</p>
-                  </div>
-                  <button
-                    onClick={() => setShowInstructionsModal(false)}
-                    className="text-slate-400 hover:text-slate-600"
-                    aria-label="사용법 닫기"
-                  >
-                    <X size={20} />
-                  </button>
-                </div>
-
-                <div className="grid md:grid-cols-2 gap-4">
-                    {/* Step 1 */}
-                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                        <div className="flex items-start gap-3">
-                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">1</div>
-                            <div className="flex-1">
-                                <h5 className="font-semibold text-slate-800 mb-1">학생 데이터 준비</h5>
-                                <p className="text-xs text-slate-600 mb-2"><strong>'CSV 업로드'</strong>로 실제 명단을 불러오거나, <strong>'예시 데이터 생성'</strong>으로 테스트하세요.</p>
-                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 CSV 양식이 필요하면 우측 상단 또는 하단의 '양식 받기'를 눌러 다운로드하세요.</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Step 2 */}
-                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                        <div className="flex items-start gap-3">
-                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">2</div>
-                            <div className="flex-1">
-                                <h5 className="font-semibold text-slate-800 mb-1">설정</h5>
-                                <p className="text-xs text-slate-600 mb-2">우측 상단에서 <strong>'진급 반 수'</strong>, <strong>'도움반 감축'</strong>을 설정하고 필요하면 <strong>'API 설정'</strong>으로 Gemini 키를 입력하세요.</p>
-                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">
-                                  💡 <a className="text-indigo-600 underline" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> → “API Keys”에서 키를 발급해 붙여넣으면 AI 분반을 사용할 수 있습니다.
-                                </p>
-                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 감축값만큼 도움반이 있는 반의 총학생수가 줄어들어 다른 반으로 이동됩니다.</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Step 3 */}
-                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                        <div className="flex items-start gap-3">
-                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">3</div>
-                            <div className="flex-1">
-                                <h5 className="font-semibold text-slate-800 mb-1">자동 분반 실행</h5>
-                                <p className="text-xs text-slate-600 mb-2"><strong>'자동 분반 실행'</strong>을 누르면 이전 반 분산, 성별/학력, 도움반 감축, 동명이인을 고려해 배정합니다.</p>
-                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 도움반은 최대한 다른 반으로 나눠서 총학생수도 감축합니다.</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Step 4 */}
-                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                        <div className="flex items-start gap-3">
-                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">4</div>
-                            <div className="flex-1">
-                                <h5 className="font-semibold text-slate-800 mb-1">분석 확인</h5>
-                                <p className="text-xs text-slate-600 mb-2"><strong>'분석 보기'</strong> 버튼으로 유효 총학생수/도움반/성비/비고/동명이인을 그래프와 리스트로 확인하세요.</p>
-                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 필요하면 그래프 아래 추천사항을 참고해 수동 이동하세요.</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Step 5 */}
-                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                        <div className="flex items-start gap-3">
-                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">5</div>
-                            <div className="flex-1">
-                                <h5 className="font-semibold text-slate-800 mb-1">수동 조정</h5>
-                                <p className="text-xs text-slate-600 mb-2">학생 카드를 드래그해 반을 옮기며, 동명이인 강조를 참고하세요.</p>
-                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 반 상단과 분석 패널의 수치를 보며 균형을 맞출 수 있습니다.</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Step 6 */}
-                    <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                        <div className="flex items-start gap-3">
-                            <div className="w-8 h-8 bg-indigo-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">6</div>
-                            <div className="flex-1">
-                                <h5 className="font-semibold text-slate-800 mb-1">결과 다운로드</h5>
-                                <p className="text-xs text-slate-600 mb-2">분반이 만족스러우면 <strong>'결과 다운로드'</strong>로 진급 학년/반/번호 CSV를 저장합니다.</p>
-                                <p className="text-xs text-slate-500 bg-slate-50 p-2 rounded">💡 분석 후 문제 없을 때 다운로드하면 최종 결과를 바로 공유할 수 있습니다.</p>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm text-left">
-                    <h4 className="text-sm font-semibold text-slate-700 flex items-center gap-2 mb-3">
-                        <Info size={14} className="text-indigo-500"/>
-                        CSV 파일 형식 안내
-                    </h4>
-                    <ul className="text-xs text-slate-500 space-y-2 list-disc list-inside bg-slate-50 p-3 rounded">
-                        <li><strong>현학년</strong>: 숫자 (예: 3)</li>
-                        <li><strong>현학급-현번호</strong>: 예: 1-15, 2-01</li>
-                        <li><strong>이름</strong>: 학생 이름 (필수)</li>
-                        <li><strong>성별</strong>: 남 또는 여</li>
-                        <li><strong>그룹</strong>: A, B, C</li>
-                        <li><strong>비고</strong>: 전출, 유예, 면제, 유급, 도움, 학습, 쌍둥이, 가정, 관계, 적응</li>
-                    </ul>
-                    <div className="mt-3 text-center">
-                        <button
-                            onClick={downloadCSVTemplate}
-                            className="text-indigo-600 hover:text-indigo-700 text-xs font-medium underline"
-                        >
-                            양식 파일 다운로드 (.csv)
-                        </button>
-                    </div>
-                </div>
-              </div>
-            </div>
-        )}
+            <DragOverlay>{activeStudent && <StudentCard student={activeStudent} privacyMode={privacyMode} />}</DragOverlay>
+          </DndContext>}
       </main>
+      <p className="print-notice p-8">학생 정보 보호를 위해 작업 화면은 인쇄하지 않습니다. 담당자 검토 후 필요한 항목만 CSV로 내보내세요.</p>
 
-      {/* Progress Modal */}
-      {assignProgress && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8 space-y-6">
-            <div className="text-center">
-              <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Shuffle size={32} className="text-indigo-600 animate-spin" />
-              </div>
-              <h3 className="text-xl font-bold text-slate-800 mb-2">자동 분반 진행 중</h3>
-              <p className="text-sm text-slate-600">{assignProgress.step}</p>
-            </div>
-
-            {/* Progress Bar */}
-            <div className="space-y-2">
-              <div className="w-full bg-slate-200 rounded-full h-3 overflow-hidden">
-                <div
-                  className="bg-gradient-to-r from-indigo-500 to-violet-500 h-full rounded-full transition-all duration-500 ease-out"
-                  style={{ width: `${assignProgress.progress}%` }}
-                />
-              </div>
-              <div className="flex justify-between text-xs text-slate-500">
-                <span>진행률</span>
-                <span className="font-semibold text-indigo-600">{assignProgress.progress}%</span>
-              </div>
-            </div>
-
-            {/* Info */}
-            <div className="bg-slate-50 rounded-lg p-3 text-xs text-slate-600 text-center">
-              {geminiApiKey ? (
-                <span>🤖 Gemini AI가 최적의 분반을 계산하고 있습니다...</span>
-              ) : (
-                <span>🔧 로컬 알고리즘으로 분반을 처리하고 있습니다...</span>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Gemini API Settings Modal */}
-      {showApiKeyModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                <Key size={20} className="text-indigo-600" />
-                Gemini API 설정
-              </h3>
-              <button
-                onClick={() => setShowApiKeyModal(false)}
-                className="text-slate-400 hover:text-slate-600 transition-colors"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">
-                  API Key
-                </label>
-                <input
-                  type="password"
-                  value={tempApiKey}
-                  onChange={(e) => setTempApiKey(e.target.value)}
-                  placeholder="AIza..."
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-                />
-                <p className="text-xs text-slate-500 mt-1">
-                  <a
-                    href="https://aistudio.google.com/app/apikey"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-indigo-600 hover:underline"
-                  >
-                    Google AI Studio
-                  </a>
-                  에서 API 키를 발급받으세요.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">
-                  모델 선택
-                </label>
-                <select
-                  value={geminiModel}
-                  onChange={handleModelChange}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-                >
-                  <option value="gemini-2.0-flash-exp">Gemini 2.0 Flash (Experimental)</option>
-                  <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
-                </select>
-                <p className="text-xs text-slate-500 mt-1">
-                  분반 알고리즘에 사용할 Gemini 모델을 선택하세요.
-                </p>
-              </div>
-
-              {/* API Test Result */}
-              {apiTestResult && (
-                <div className={`p-3 rounded-lg text-sm ${
-                  apiTestResult.success
-                    ? 'bg-green-50 border border-green-200 text-green-800'
-                    : 'bg-red-50 border border-red-200 text-red-800'
-                }`}>
-                  <div className="flex items-center gap-2">
-                    {apiTestResult.success ? (
-                      <span className="text-green-600 font-bold">✓</span>
-                    ) : (
-                      <span className="text-red-600 font-bold">✗</span>
-                    )}
-                    <span className="font-medium">{apiTestResult.message}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={() => {
-                  setShowApiKeyModal(false);
-                  setTempApiKey('');
-                  setApiTestResult(null);
-                }}
-                className="flex-1 px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition-colors text-sm font-medium"
-                disabled={isTestingApi}
-              >
-                취소
-              </button>
-              <button
-                onClick={handleTestAndSaveApiKey}
-                disabled={isTestingApi || !tempApiKey.trim()}
-                className={`flex-1 px-4 py-2 rounded-lg transition-colors text-sm font-medium ${
-                  isTestingApi || !tempApiKey.trim()
-                    ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
-                    : 'bg-indigo-600 text-white hover:bg-indigo-700'
-                }`}
-              >
-                {isTestingApi ? '테스트 중...' : '테스트 후 저장'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Footer */}
-      <footer className="bg-white border-t border-slate-200 py-4">
-        <div className="max-w-7xl mx-auto px-4 text-center">
-          <p className="text-sm text-slate-600">
-            Developed by <span className="font-semibold text-slate-800">안양남초 조영석</span>
+      {showExport && <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print" role="dialog" aria-modal="true" aria-labelledby="export-title">
+        <div className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4">
+          <div className="flex justify-between items-center"><h2 id="export-title" className="text-xl font-bold">내보낼 정보 확인</h2>
+            <button aria-label="다운로드 닫기" onClick={() => setShowExport(false)}><X /></button></div>
+          <label className="flex gap-2"><input type="radio" name="export" checked={exportMode === 'code'} onChange={() => { setExportMode('code'); setExportAcknowledged(false); }} /> 코드용: 학생코드 · 진급학년 · 진급반</label>
+          <label className="flex gap-2"><input type="radio" name="export" checked={exportMode === 'internal'} onChange={() => { setExportMode('internal'); setExportAcknowledged(false); }} /> 업무용: 진급학년 · 진급반 · 진급번호 · 실명</label>
+          <p className="text-sm">대상 {students.length}명. 성별·학력 그룹·비고·기존 반번호는 내보내지 않습니다.</p>
+          <p className="text-sm text-amber-900 bg-amber-50 p-3 rounded-lg">
+            CSV는 암호화되지 않은 파일입니다. 코드용도 다른 명단과 결합하면 학생을 알아볼 수 있으므로 공개 게시하지 마세요.
+            코드는 이번에 불러온 작업에서만 유지됩니다.
           </p>
+          <label className="flex gap-2 text-sm"><input type="checkbox" checked={exportAcknowledged} onChange={e => setExportAcknowledged(e.target.checked)} />
+            내보낼 항목을 확인했으며 학교가 정한 안전한 위치에 보관하겠습니다.</label>
+          <button className="control bg-indigo-600 text-white" disabled={!exportAcknowledged} onClick={() => {
+            if (validateAssignment(students, classrooms, reduction).errors.length) return;
+            download(buildResultCSV(students, classrooms, exportMode), exportMode === 'code' ? '반편성_코드용.csv' : '반편성_업무용.csv');
+            setShowExport(false);
+            setExportAcknowledged(false);
+            setStatus('결과 파일을 저장했습니다. 원본과 결과 파일의 보관·삭제는 별도로 관리하세요.');
+          }}><Download size={16} /> CSV 저장</button>
         </div>
-      </footer>
+      </div>}
+
+      {showHelp && <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print" role="dialog" aria-modal="true" aria-labelledby="help-title">
+        <div className="bg-white rounded-2xl p-6 max-w-xl space-y-4">
+          <div className="flex justify-between"><h2 id="help-title" className="text-xl font-bold">ClassMixer 사용법</h2><button aria-label="사용법 닫기" onClick={() => setShowHelp(false)}><X /></button></div>
+          <ol className="list-decimal pl-5 space-y-3">
+            <li>양식 CSV에 현학년, 현학급-현번호, 이름, 성별, A/B/C 그룹을 입력합니다. 비고는 양식의 분류만 사용합니다.</li>
+            <li>진급 반 수와 지원 감축값을 정합니다. 지원 감축은 도움반 학생 1명당 추가로 고려하는 인원입니다.</li>
+            <li>CSV를 불러오고 자동 분반을 실행합니다. 계산은 브라우저 안에서 수행합니다.</li>
+            <li>가림을 해제해 상세 검증과 반별 현황을 확인합니다. 카드를 드래그해 수동 조정할 수 있습니다.</li>
+            <li>함께 배정하면 안 되는 학생은 CSV의 선택 열 ‘분리그룹’에 같은 임의 코드(예: T1)를 입력하세요. 쌍둥이도 실제 쌍마다 다른 코드를 사용합니다. 조건이 충돌하면 검증 경고가 표시됩니다.</li>
+            <li>내보낼 항목을 확인해 결과를 저장하고 작업 종료로 화면 데이터를 비웁니다. 원본과 다운로드 파일은 별도로 관리합니다.</li>
+          </ol>
+          <p className="text-sm text-slate-600">기존 버전에서 입력한 API 키는 더 이상 사용하지 않으며 저장소에서 삭제를 시도합니다. 이미 노출되었을 수 있는 키는 발급처에서 폐기·재발급하세요.</p>
+        </div>
+      </div>}
+      <footer className="bg-white border-t p-4 text-center text-sm text-slate-600 no-print">Developed by 안양남초 조영석 · 학생 명단 로컬 처리</footer>
     </div>
   );
 };
-
 export default App;
+

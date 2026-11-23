@@ -26,6 +26,7 @@ export interface Student {
   currentClass: string; // 현학급
   currentNumber: number; // 현번호
   assignedClassId: string | null;
+  separationGroup?: string; // Optional arbitrary code: members must be in different classes.
 }
 
 export interface Classroom {

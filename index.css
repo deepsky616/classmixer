@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+@layer components {
+  .control { @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium transition-colors; }
+  .control:disabled { @apply opacity-50 cursor-not-allowed; }
+  .control:focus-visible { @apply outline outline-2 outline-offset-2 outline-indigo-500; }
+}
+body { font-family: system-ui, -apple-system, "Malgun Gothic", sans-serif; background: #f8fafc; }
+.custom-scrollbar::-webkit-scrollbar { width: 6px; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 20px; }
+@media print {
+  .no-print, .student-board { display: none !important; }
+  .print-notice { display: block !important; }
+}
+.print-notice { display: none; }
+
