@@ -4,8 +4,8 @@ import { DndContext, DragOverlay, MouseSensor, TouchSensor, useSensor, useSensor
 import { Download, Eye, EyeOff, FileSpreadsheet, Info, RefreshCw, ShieldCheck, Shuffle, Upload, X } from 'lucide-react';
 import type { Student } from './types';
 import { generateClassrooms, generateMockStudents } from './utils';
-import { parseCSV, STUDENT_CSV_HEADER } from './csv';
-import { buildResultCSV, clearLegacyCredentials, csvCell, validateAssignment } from './privacy';
+import { parseRosterFile } from './rosterFile';
+import { buildResultCSV, clearLegacyCredentials, validateAssignment } from './privacy';
 import { ClassColumn } from './components/ClassColumn';
 import { StudentCard } from './components/StudentCard';
 import { applyAssignmentResult, prepareAssignmentTask } from './assignmentProtocol';
@@ -116,14 +116,14 @@ const App: React.FC = () => {
     }, 1000);
   };
 
-  const downloadTemplate = () => download(
-    '\uFEFF' + [
-      STUDENT_CSV_HEADER,
-      ['3', '1', '1', '예시학생가', '남', 'A', '', '', ''],
-      ['3', '1', '2', '예시학생나', '여', 'B', '', '', ''],
-    ].map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n',
-    '반편성_양식.csv',
-  );
+  const downloadTemplate = () => {
+    const link = document.createElement('a');
+    link.href = `${import.meta.env.BASE_URL}templates/classmixer-roster.xlsx`;
+    link.download = '반편성_양식.xlsx';
+    document.body.append(link);
+    link.click();
+    link.remove();
+  };
 
   const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -136,9 +136,9 @@ const App: React.FC = () => {
     setShowExport(false);
     setShowPriority(false);
     setPrivacyMode(true);
-    setStatus('기기 안에서 CSV를 읽는 중입니다.');
+    setStatus('기기 안에서 명단 파일을 읽는 중입니다.');
     try {
-      const parsed = await parseCSV(file);
+      const parsed = await parseRosterFile(file);
       if (revision.current !== currentRevision) return;
       const pinnedError = lockedPlacementError(parsed, classrooms);
       if (pinnedError) throw new Error(pinnedError);
@@ -146,7 +146,7 @@ const App: React.FC = () => {
       setStatus(`${parsed.length}명을 불러왔습니다. 자동 분반을 실행하세요.`);
     } catch (error) {
       if (revision.current !== currentRevision) return;
-      setStatus(error instanceof Error ? error.message : 'CSV를 읽지 못했습니다. 양식을 확인하세요.');
+      setStatus(error instanceof Error ? error.message : '명단 파일을 읽지 못했습니다. 양식을 확인하세요.');
     } finally {
       if (revision.current === currentRevision) setBusy(false);
     }
@@ -262,8 +262,8 @@ const App: React.FC = () => {
             <input type="checkbox" checked={highlightDuplicates} onChange={e => setHighlightDuplicates(e.target.checked)} />
             동명이인 강조
           </label>
-          <input ref={inputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={upload} aria-label="학생 CSV 파일" />
-          <button className="control" disabled={busy} onClick={() => inputRef.current?.click()}><Upload size={16} /> CSV 불러오기</button>
+          <input ref={inputRef} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" onChange={upload} aria-label="학생 엑셀 또는 CSV 파일" />
+          <button className="control" disabled={busy} onClick={() => inputRef.current?.click()}><Upload size={16} /> 명단 불러오기</button>
           <button className="control" disabled={busy} onClick={() => {
             cancelPending(); setStudents(generateMockStudents(100)); setPrivacyMode(true); setShowAnalysis(false); setShowExport(false); setShowPriority(false);
             setStatus('가상 학생 100명을 생성했습니다. 자동 분반을 실행하세요.');
@@ -307,7 +307,7 @@ const App: React.FC = () => {
       <main className="flex-1 overflow-x-auto p-4 student-board">
         {!students.length ? <div className="max-w-2xl mx-auto my-12 bg-white border rounded-2xl p-8 space-y-4">
           <h2 className="text-xl font-bold">학생 명단을 기기 안에서 처리하세요</h2>
-          <p>양식에 맞춘 CSV를 불러온 뒤 자동 분반을 실행하세요. API 키와 인터넷을 통한 AI 요청이 필요하지 않습니다.</p>
+          <p>양식에 맞춘 엑셀(.xlsx) 또는 CSV를 불러온 뒤 자동 분반을 실행하세요. API 키와 인터넷을 통한 AI 요청이 필요하지 않습니다.</p>
           <p className="text-sm text-slate-600">이름·성별·그룹과 필요한 분류만 사용하세요. 주민등록번호, 연락처, 상담 기록, 상세한 가정 사정은 입력하지 마세요.</p>
           <p className="text-sm text-slate-600">인터넷을 끊고 사용하려면 로컬 실행 배포본을 이용하세요. 웹페이지를 처음 여는 과정에는 호스팅 접속 기록이 남을 수 있습니다.</p>
         </div> :
@@ -361,12 +361,12 @@ const App: React.FC = () => {
         <div className="bg-white rounded-2xl p-6 max-w-xl space-y-4">
           <div className="flex justify-between"><h2 id="help-title" className="text-xl font-bold">ClassMixer 사용법</h2><button aria-label="사용법 닫기" onClick={() => setShowHelp(false)}><X /></button></div>
           <ol className="list-decimal pl-5 space-y-3">
-            <li>양식 CSV에 학년, 학급, 번호를 각각 다른 열로 입력하고 이름, 성별, A/B/C 그룹을 채웁니다. 기존의 현학급-현번호 통합 양식도 지원합니다.</li>
+            <li>‘양식 받기’로 열 너비가 조정된 엑셀(.xlsx) 파일을 받습니다. 학년·학급·번호·이름·성별·그룹·비고 7개 열만 작성하고 ‘명단 불러오기’로 선택하세요. 기존 CSV도 지원합니다.</li>
             <li>진급 반 수와 지원 감축값을 정합니다. 지원 감축은 도움반 학생 1명당 추가로 고려하는 인원입니다.</li>
-            <li>CSV를 불러온 뒤 ‘우선 배치 · 고정’에서 먼저 배치할 학생의 반을 선택합니다. CSV 선택 열 ‘우선배치반’에 1~30 또는 가반·나반을 입력해 고정할 수도 있습니다.</li>
+            <li>명단을 불러온 뒤 ‘우선 배치 · 고정’에서 먼저 배치할 학생의 반을 선택합니다. 기본 양식에는 분리그룹과 우선배치반 열을 넣지 않습니다.</li>
             <li>자동 분반은 설정창이나 CSV에서 우선 배치로 지정한 학생만 고정합니다. 나머지 학생은 고정 표시 없이 배정됩니다. 일반 카드 드래그는 고정하지 않습니다. 고정된 학생을 옮기려면 먼저 고정을 해제하세요.</li>
             <li>가림을 해제해 상세 검증과 반별 현황을 확인합니다. 카드를 드래그해 수동 조정할 수 있습니다.</li>
-            <li>함께 배정하면 안 되는 학생은 CSV의 선택 열 ‘분리그룹’에 같은 임의 코드(예: T1)를 입력하세요. 쌍둥이도 실제 쌍마다 다른 코드를 사용합니다. 조건이 충돌하면 검증 경고가 표시됩니다.</li>
+            <li>쌍둥이 등 함께 배정하면 안 되는 학생은 담당자가 관계를 확인하고 서로 다른 반에 우선 배치하세요. 조건이 충돌하면 검증 경고가 표시됩니다.</li>
             <li>내보낼 항목을 확인해 결과를 저장하고 작업 종료로 화면 데이터를 비웁니다. 원본과 다운로드 파일은 별도로 관리합니다.</li>
           </ol>
           <p className="text-sm text-slate-600">기존 버전에서 입력한 API 키는 더 이상 사용하지 않으며 저장소에서 삭제를 시도합니다. 이미 노출되었을 수 있는 키는 발급처에서 폐기·재발급하세요.</p>

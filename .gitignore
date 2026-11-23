@@ -7,5 +7,6 @@ dist/
 coverage/
 *.csv
 *.xlsx
+!public/templates/classmixer-roster.xlsx
 *.classmixer
 

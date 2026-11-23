@@ -9,7 +9,7 @@ import { lockedPlacementError, moveStudentManually, resetUnlockedPlacements, set
 import { validateAssignment } from '../privacy';
 import { PriorityPlacementDialog } from '../components/PriorityPlacementDialog';
 
-const header = STUDENT_CSV_HEADER.join(',') + '\n';
+const header = [...STUDENT_CSV_HEADER, '분리그룹', '우선배치반'].join(',') + '\n';
 const classrooms = generateClassrooms(4);
 const roster = (size = 80): Student[] => Array.from({ length: size }, (_, i) => ({
   id: 'id-' + i, name: '가상학생' + i, gender: i % 2 ? 'F' : 'M', level: (['A', 'B', 'C'] as const)[i % 3],
