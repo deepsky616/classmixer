@@ -205,7 +205,7 @@ const App: React.FC = () => {
     setActiveId(null);
     if (busy || !over || !['unassigned', ...classrooms.map(c => c.id)].includes(String(over.id))) return;
     setStudents(prev => moveStudentManually(prev, String(active.id), over.id === 'unassigned' ? null : String(over.id), classrooms));
-    setStatus(over.id === 'unassigned' ? '학생을 미배정으로 되돌렸습니다.' : '직접 배치한 학생을 우선 배치로 고정했습니다. 다시 옮기려면 카드에서 고정을 해제하세요.');
+    setStatus(over.id === 'unassigned' ? '학생을 미배정으로 되돌렸습니다.' : '학생을 이동했습니다. 다음 자동 분반에서도 유지하려면 ‘우선 배치 · 고정’에서 지정하세요.');
   };
 
   const changeClassCount = (value: number) => {
@@ -224,10 +224,10 @@ const App: React.FC = () => {
     setStudents(prev => setPriorityPlacement(prev, id, classId, classrooms));
     setStatus(classId ? '우선 배치를 고정했습니다. 자동 분반은 이 학생의 반을 유지합니다.' : '고정을 해제했습니다. 다음 자동 분반 때 다시 배정합니다.');
   };
-  const toggleLock = (id: string) => {
+  const unlockPlacement = (id: string) => {
     const student = students.find(s => s.id === id);
-    if (!student?.assignedClassId) return;
-    placePriority(id, student.placementLocked ? null : student.assignedClassId);
+    if (!student?.placementLocked) return;
+    placePriority(id, null);
   };
 
   return (
@@ -315,11 +315,11 @@ const App: React.FC = () => {
             <div className="flex gap-5 min-w-max justify-center" aria-busy={busy}>
               <ClassColumn classroom={{ id: 'unassigned', name: '미배정 학생' }}
                 students={students.filter(s => !s.assignedClassId)} privacyMode={privacyMode}
-                disabled={busy} onToggleLock={toggleLock}
+                disabled={busy} onUnlock={unlockPlacement}
                 highlightDuplicates={highlightDuplicates && !privacyMode} specialEdReduction={reduction} />
               {classrooms.map(cls => <ClassColumn key={cls.id} classroom={cls}
                 students={students.filter(s => s.assignedClassId === cls.id)} privacyMode={privacyMode}
-                disabled={busy} onToggleLock={toggleLock}
+                disabled={busy} onUnlock={unlockPlacement}
                 highlightDuplicates={highlightDuplicates && !privacyMode} specialEdReduction={reduction} />)}
             </div>
             <DragOverlay>{activeStudent && <StudentCard student={activeStudent} privacyMode={privacyMode} />}</DragOverlay>
@@ -364,7 +364,7 @@ const App: React.FC = () => {
             <li>양식 CSV에 학년, 학급, 번호를 각각 다른 열로 입력하고 이름, 성별, A/B/C 그룹을 채웁니다. 기존의 현학급-현번호 통합 양식도 지원합니다.</li>
             <li>진급 반 수와 지원 감축값을 정합니다. 지원 감축은 도움반 학생 1명당 추가로 고려하는 인원입니다.</li>
             <li>CSV를 불러온 뒤 ‘우선 배치 · 고정’에서 먼저 배치할 학생의 반을 선택합니다. CSV 선택 열 ‘우선배치반’에 1~30 또는 가반·나반을 입력해 고정할 수도 있습니다.</li>
-            <li>자동 분반은 고정 학생을 유지하며 나머지를 계산합니다. 카드를 다른 반으로 직접 옮기면 우선 배치로 고정됩니다. 이미 배정된 학생은 ‘현재 반에 우선 배치 고정’으로 고정할 수도 있습니다. 다시 옮기려면 고정을 해제하세요.</li>
+            <li>자동 분반은 설정창이나 CSV에서 우선 배치로 지정한 학생만 고정합니다. 나머지 학생은 고정 표시 없이 배정됩니다. 일반 카드 드래그는 고정하지 않습니다. 고정된 학생을 옮기려면 먼저 고정을 해제하세요.</li>
             <li>가림을 해제해 상세 검증과 반별 현황을 확인합니다. 카드를 드래그해 수동 조정할 수 있습니다.</li>
             <li>함께 배정하면 안 되는 학생은 CSV의 선택 열 ‘분리그룹’에 같은 임의 코드(예: T1)를 입력하세요. 쌍둥이도 실제 쌍마다 다른 코드를 사용합니다. 조건이 충돌하면 검증 경고가 표시됩니다.</li>
             <li>내보낼 항목을 확인해 결과를 저장하고 작업 종료로 화면 데이터를 비웁니다. 원본과 다운로드 파일은 별도로 관리합니다.</li>
