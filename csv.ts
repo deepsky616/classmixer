@@ -48,7 +48,7 @@ const categories: Record<string, StudentCategory> = {
 
 export const STUDENT_CSV_HEADER = [
   '학년', '학급', '번호', '이름', '성별(남/여)', '그룹(A/B/C)',
-  '비고(전출/유예/면제/유급/도움/학습/쌍둥이/가정/관계/적응)', '분리그룹', '우선배치반',
+  '비고',
 ];
 
 function priorityClass(value: string): string | null {

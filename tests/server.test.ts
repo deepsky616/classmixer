@@ -34,4 +34,11 @@ describe('offline static server', () => {
       expect((await fetch('http://127.0.0.1:4173' + path)).status).toBe(404);
     }
   });
+  it('serves the Excel template as a workbook download', async () => {
+    const response = await fetch('http://127.0.0.1:4173/templates/classmixer-roster.xlsx');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    expect(Array.from(bytes.slice(0, 2))).toEqual([0x50, 0x4b]);
+  });
 });
