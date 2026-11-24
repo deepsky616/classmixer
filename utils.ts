@@ -4,6 +4,7 @@ import { KOREAN_CLASS_LABELS } from './constants';
 import { isCountedStudent as isActive, isBalancedRemark as isRemark, originClassKey } from './assignmentPolicy';
 export { parseCSV } from './csv';
 import { lockedPlacementError } from './placements';
+import { requireFeasibleSupportQuota, remainingSupportCapacity, supportQuotaStatus, SupportQuotaError } from './supportQuota';
 
 // --- Mock Data Generator ---
 
@@ -90,6 +91,7 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
   const reduction = Math.max(0, Math.min(10, Math.floor(specialEdReduction) || 0));
   const result = students.map(s => ({ ...s, assignedClassId: s.placementLocked ? s.assignedClassId : null }));
   const active = result.filter(isActive);
+  const quota = requireFeasibleSupportQuota(result, classrooms, reduction);
   const states = new Map(classrooms.map(c => [c.id, bucket()]));
   const weights = ASSIGNMENT_WEIGHTS;
   const loadOf = (s: Student) => isActive(s) ? 1 + (s.category === StudentCategory.SpecialEd ? reduction : 0) : 0;
@@ -146,15 +148,20 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
     a.level.localeCompare(b.level) ||
     a.currentClass.localeCompare(b.currentClass, 'ko', { numeric: true }) ||
     a.currentNumber - b.currentNumber || a.name.localeCompare(b.name, 'ko'));
+  let remainingSupport = ordered.filter(s => s.category === StudentCategory.SpecialEd).length;
   for (const student of ordered) {
-    let candidates = classrooms.filter(c => safe(states.get(c.id)!, student));
-    if (!candidates.length) candidates = classrooms.filter(c => groupSafe(states.get(c.id)!, student));
+    const nextSupport = remainingSupport - Number(student.category === StudentCategory.SpecialEd);
+    const available = classrooms.filter(candidate => remainingSupportCapacity(classrooms.map(c => states.get(c.id)!.load + (c.id === candidate.id ? loadOf(student) : 0)), quota) >= nextSupport);
+    if (!available.length) throw new SupportQuotaError('no-feasible-slot');
+    let candidates = available.filter(c => safe(states.get(c.id)!, student));
+    if (!candidates.length) candidates = available.filter(c => groupSafe(states.get(c.id)!, student));
     // Infeasible constraints are reported by validateAssignment, never silently certified.
-    if (!candidates.length) candidates = classrooms;
+    if (!candidates.length) candidates = available;
     const target = candidates.reduce((best, next) =>
       less(delta(states.get(next.id)!, student, 1), delta(states.get(best.id)!, student, 1)) ? next : best);
     student.assignedClassId = target.id;
     add(states.get(target.id)!, student, 1);
+    remainingSupport = nextSupport;
   }
 
   const trySwap = (a: Student, b: Student): boolean => {
@@ -225,7 +232,8 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
       const removeDelta = delta(source, student, -1);
       for (const cls of classrooms) {
         const destination = states.get(cls.id)!;
-        if (destination === source || !safe(destination, student)) continue;
+        if (destination === source || source.load - loadOf(student) < quota.minimum ||
+            destination.load + loadOf(student) > quota.maximum || !safe(destination, student)) continue;
         const candidateDelta = sum(removeDelta, delta(destination, student, 1));
         if (less(candidateDelta, bestDelta)) { bestDelta = candidateDelta; bestId = cls.id; }
       }
@@ -255,6 +263,7 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
     student.assignedClassId = target.id;
     recordCounts.set(target.id, recordCounts.get(target.id)! + 1);
   }
+  if (!supportQuotaStatus(result, classrooms, reduction).satisfied) throw new SupportQuotaError('invalid-result');
   return result;
 }
 

@@ -29,9 +29,11 @@ describe('Excel work session round trip', () => {
     expect(parsed.session.students[1].placementLocked).toBe(false);
     expect(parsed.session.students[2].assignedClassId).toBeNull();
     // Subsequent automatic assignment still preserves only the explicit pin.
-    const assigned = autoAssignStudents(parsed.session.students, generateClassrooms(5), 4);
-    expect(assigned[0].assignedClassId).toBe('class-5');
-    expect(assigned[1].placementLocked).toBe(false);
+    // A sparse draft can be restored, but must not be certified when five
+    // classes cannot hold one weight-5 support student within the integer quota.
+    expect(() => autoAssignStudents(parsed.session.students, generateClassrooms(5), 4)).toThrow('0순위');
+    expect(parsed.session.students[0].assignedClassId).toBe('class-5');
+    expect(parsed.session.students[1].placementLocked).toBe(false);
   });
   it('preserves every category and both display settings without external links or formulas', async () => {
     const original = session();

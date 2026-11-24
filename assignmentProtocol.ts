@@ -1,5 +1,6 @@
 import type { Classroom, Student } from './types';
 import { isCountedStudent, originClassKey } from './assignmentPolicy';
+import { supportQuotaStatus } from './supportQuota';
 
 export interface AssignmentTask {
   students: Student[];
@@ -51,7 +52,7 @@ export function prepareAssignmentTask(students: Student[], classrooms: Classroom
 }
 
 // Treat worker responses as untrusted. Never replace the original student records.
-export function applyAssignmentResult(students: Student[], classrooms: Classroom[], payload: unknown): Student[] | null {
+export function applyAssignmentResult(students: Student[], classrooms: Classroom[], payload: unknown, reduction = 2): Student[] | null {
   if (!payload || typeof payload !== 'object') return null;
   const response = payload as { failed?: unknown; assignments?: unknown };
   if (response.failed || !Array.isArray(response.assignments) || response.assignments.length !== students.length) return null;
@@ -67,5 +68,6 @@ export function applyAssignmentResult(students: Student[], classrooms: Classroom
     assignments.set(studentId, assignedClassId);
   }
   if (students.some(student => student.placementLocked && assignments.get(student.id) !== student.assignedClassId)) return null;
-  return students.map(student => ({ ...student, assignedClassId: assignments.get(student.id)! }));
+  const result = students.map(student => ({ ...student, assignedClassId: assignments.get(student.id)! }));
+  return supportQuotaStatus(result, classrooms, reduction).satisfied ? result : null;
 }

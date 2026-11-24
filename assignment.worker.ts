@@ -1,5 +1,6 @@
 import { autoAssignStudents } from './utils';
 import type { AssignmentTask } from './assignmentProtocol';
+import { SupportQuotaError } from './supportQuota';
 
 self.onmessage = (event: MessageEvent<AssignmentTask>) => {
   try {
@@ -8,8 +9,8 @@ self.onmessage = (event: MessageEvent<AssignmentTask>) => {
       studentId: student.id, assignedClassId: student.assignedClassId,
     }));
     self.postMessage({ assignments });
-  } catch {
+  } catch (error) {
     // No request, response, name, credential, or exception object in logs.
-    self.postMessage({ failed: true });
+    self.postMessage({ failed: true, ...(error instanceof SupportQuotaError ? { quotaCode: error.code } : {}) });
   }
 };
