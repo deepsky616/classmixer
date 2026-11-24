@@ -375,9 +375,8 @@ const App: React.FC = () => {
           <p className="text-sm text-slate-600">기존 버전에서 입력한 API 키는 더 이상 사용하지 않으며 저장소에서 삭제를 시도합니다. 이미 노출되었을 수 있는 키는 발급처에서 폐기·재발급하세요.</p>
         </div>
       </div>}
-      <footer className="bg-white border-t p-4 text-center text-sm text-slate-600 no-print">Developed by 안양남초 조영석 · 학생 명단 로컬 처리</footer>
+      <footer className="bg-white border-t p-4 text-center text-sm text-slate-600 no-print">Developed by 청계초 조영석 · 학생 명단 로컬 처리</footer>
     </div>
   );
 };
 export default App;
-
