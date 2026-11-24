@@ -17,7 +17,7 @@ const App: React.FC = () => {
   const [students, setStudents] = useState<Student[]>([]);
   const [classCount, setClassCount] = useState(4);
   const [reduction, setReduction] = useState(2);
-  const [privacyMode, setPrivacyMode] = useState(true);
+  const [privacyMode, setPrivacyMode] = useState(false);
   const [highlightDuplicates, setHighlightDuplicates] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,7 +56,7 @@ const App: React.FC = () => {
   const clearWork = () => {
     cancelPending();
     setStudents([]);
-    setPrivacyMode(true);
+    setPrivacyMode(false);
     setShowAnalysis(false);
     setShowExport(false);
     setExportMode('code');
@@ -70,7 +70,7 @@ const App: React.FC = () => {
   };
 
   useEffect(() => {
-    setCredentialsCleared(clearLegacyCredentials());
+    if (!students.length) return;
     const mask = () => {
       // Commit before a restored-page/print snapshot can show the previous details.
       flushSync(() => {
@@ -82,10 +82,13 @@ const App: React.FC = () => {
         setActiveId(null);
       });
     };
-    const disposeGuard = installPrivacyGuard({ windowTarget: window, documentTarget: document, onMask: mask });
+    return installPrivacyGuard({ windowTarget: window, documentTarget: document, onMask: mask });
+  }, [students.length]);
+
+  useEffect(() => {
+    setCredentialsCleared(clearLegacyCredentials());
     return () => {
       revision.current++;
-      disposeGuard();
       workerRef.current?.terminate();
       workerRef.current = null;
       releaseDownloads();
@@ -118,7 +121,7 @@ const App: React.FC = () => {
 
   const downloadTemplate = () => {
     const link = document.createElement('a');
-    link.href = `${import.meta.env.BASE_URL}templates/classmixer-roster.xlsx`;
+    link.href = `${import.meta.env.BASE_URL}templates/${encodeURIComponent('반편성_양식.xlsx')}`;
     link.download = '반편성_양식.xlsx';
     document.body.append(link);
     link.click();
@@ -135,7 +138,7 @@ const App: React.FC = () => {
     setShowAnalysis(false);
     setShowExport(false);
     setShowPriority(false);
-    setPrivacyMode(true);
+    setPrivacyMode(false);
     setStatus('기기 안에서 명단 파일을 읽는 중입니다.');
     try {
       const parsed = await parseRosterFile(file);
@@ -265,7 +268,7 @@ const App: React.FC = () => {
           <input ref={inputRef} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" onChange={upload} aria-label="학생 엑셀 또는 CSV 파일" />
           <button className="control" disabled={busy} onClick={() => inputRef.current?.click()}><Upload size={16} /> 명단 불러오기</button>
           <button className="control" disabled={busy} onClick={() => {
-            cancelPending(); setStudents(generateMockStudents(100)); setPrivacyMode(true); setShowAnalysis(false); setShowExport(false); setShowPriority(false);
+            cancelPending(); setStudents(generateMockStudents(100)); setPrivacyMode(false); setShowAnalysis(false); setShowExport(false); setShowPriority(false);
             setStatus('가상 학생 100명을 생성했습니다. 자동 분반을 실행하세요.');
           }}><RefreshCw size={16} /> 예시 데이터 생성</button>
           <button className="control" onClick={downloadTemplate}><FileSpreadsheet size={16} /> 양식 받기</button>

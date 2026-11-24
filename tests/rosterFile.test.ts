@@ -5,7 +5,7 @@ import { readSheet } from 'read-excel-file/node';
 import { inspectWorkbookArchive, parseRosterFile, parseWorkbookRows } from '../rosterFile';
 import { STUDENT_CSV_HEADER, MAX_FILE_BYTES } from '../csv';
 
-const asset = readFileSync(new URL('../public/templates/classmixer-roster.xlsx', import.meta.url));
+const asset = readFileSync(new URL('../public/templates/반편성_양식.xlsx', import.meta.url));
 const asArrayBuffer = (bytes: Uint8Array) => new Uint8Array(bytes).buffer;
 const file = () => new File([asArrayBuffer(asset)], '반편성_양식.xlsx');
 

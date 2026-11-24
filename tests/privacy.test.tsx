@@ -6,6 +6,7 @@ import { buildResultCSV, clearLegacyCredentials, csvCell, studentCode, validateA
 import { StudentCard } from '../components/StudentCard';
 import { ClassColumn } from '../components/ClassColumn';
 import { ClassStatsPanel } from '../components/ClassStatsPanel';
+import App from '../App';
 
 const student: Student = {
   id: 'fixture-unique-id', name: '가상학생비밀', gender: 'F', level: 'C',
@@ -34,6 +35,11 @@ describe('credential migration', () => {
 });
 
 describe('screen disclosure', () => {
+  it('starts with privacy masking turned off as requested', () => {
+    const html = renderToStaticMarkup(<App />);
+    expect(html).toContain('개인정보 가림 꺼짐');
+    expect(html).not.toContain('개인정보 가림 켜짐');
+  });
   it('omits names, categories, origin numbers, hints and category styling in masked cards', () => {
     const html = renderToStaticMarkup(<StudentCard student={student} duplicateColorIndex={0} />);
     expect(html).toContain(studentCode(student));
