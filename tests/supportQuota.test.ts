@@ -66,6 +66,37 @@ describe('mandatory priority-zero support quota', () => {
     expect(status).toMatchObject({ minimum: 30, maximum: 31, remainder: 1, satisfied: true });
     expect(status.rows.map(row => row.effectiveCount).sort()).toEqual([30, 30, 30, 31]);
   });
+  it('can use the rounding allowance to improve remark balance without breaking the quota', () => {
+    const students = roster(8, 1).map(s => ({ ...s, gender: 'M' as const, level: 'B' as const, currentClass: '1' }));
+    for (const i of [1, 2, 3, 4, 5]) {
+      students[i].placementLocked = true;
+      students[i].assignedClassId = i <= 2 ? 'class-1' : 'class-2';
+      if (i <= 2) students[i].category = StudentCategory.LearningDiff;
+    }
+    const classes = generateClassrooms(2), result = autoAssignStudents(students, classes, 1);
+    expect(result[0].assignedClassId).toBe('class-2');
+    expect(supportQuotaStatus(result, classes, 1)).toMatchObject({ satisfied: true, minimum: 4, maximum: 5 });
+  });
+  it('applies quota-compliant results even when fixed placements leave differences in all three other criteria', () => {
+    const students = roster(10, 1).map(s => ({ ...s, gender: 'M' as const, level: 'B' as const, currentClass: '1' }));
+    students[0] = { ...students[0], assignedClassId: 'class-1', placementLocked: true };
+    for (const i of [2, 3, 4, 5]) {
+      students[i] = { ...students[i], category: StudentCategory.LearningDiff, assignedClassId: 'class-2', placementLocked: true };
+    }
+    const classes = generateClassrooms(3), task = prepareAssignmentTask(students, classes, 2);
+    const assigned = autoAssignStudents(task.students, task.classrooms, task.reduction);
+    const payload = { assignments: assigned.map(s => ({ studentId: s.id, assignedClassId: s.assignedClassId })) };
+    const result = applyAssignmentResult(students, classes, payload, 2);
+    expect(result).not.toBeNull();
+    expect(supportQuotaStatus(result!, classes, 2).rows.map(row => row.effectiveCount)).toEqual([4, 4, 4]);
+    const { errors, warnings } = validateAssignment(result!, classes, 2);
+    expect(errors).toEqual([]);
+    expect(warnings).toEqual(expect.arrayContaining([
+      expect.stringContaining('비고 균등 배분'),
+      expect.stringContaining('출신 남학생'),
+      expect.stringContaining('출신 B그룹'),
+    ]));
+  });
   it('reserves a necessary upper-quota slot for a support student before placing ordinary students', () => {
     const students = roster(5, 1);
     students[1].assignedClassId = 'class-1'; students[1].placementLocked = true;
