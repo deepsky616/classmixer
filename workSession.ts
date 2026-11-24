@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { MAX_FILE_BYTES, MAX_STUDENTS, STUDENT_CSV_HEADER, parseStudentCSV } from './csv';
 import { StudentCategory, type Student } from './types';
+import { KOREAN_CLASS_LABELS } from './constants';
 
 export interface WorkSession {
   students: Student[];
@@ -13,6 +14,7 @@ export interface WorkbookSheet { sheet: string; data: unknown[][] }
 export const SESSION_SHEETS = ['학생명단', '배정상태', '작업설정'];
 const STATE_HEADER = ['학년', '학급', '번호', '학생코드', '진급반', '우선배치고정', '분리그룹'];
 const SETTING_NAMES = ['파일형식', '버전', '진급반수', '지원감축', '동명이인강조', '개인정보가림'];
+const RESULT_HEADER = ['진급학년', '진급반', '진급번호', '이름', '현재학년', '현재학급', '현재번호', '우선배치고정'];
 const FORMAT = 'ClassMixer 작업저장';
 const categoryNames: Record<StudentCategory, string> = {
   NORMAL: '', TWIN: '쌍둥이', LEARNING_DIFF: '학습', SPECIAL_ED: '도움', TRANSFER_OUT: '전출',
@@ -41,11 +43,14 @@ export function isWorkSession(sheets: WorkbookSheet[]): boolean {
 }
 
 export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
+  const unified = sheets[0]?.sheet === '편성결과';
+  const result = unified ? sheets[0] : null;
+  sheets = unified ? sheets.slice(1) : sheets;
   if (!same(sheets.map(({ sheet }) => sheet), SESSION_SHEETS)) return fail();
   const settings = rowsOf(sheets[2].data, 2);
   if (settings.length !== SETTING_NAMES.length + 1 || !same(settings[0], ['항목', '값']) ||
       !same(settings.slice(1).map(row => row[0]), SETTING_NAMES) || settings[1][1] !== FORMAT) return fail();
-  if (settings[2][1] !== '1') return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
+  if (settings[2][1] !== (unified ? '2' : '1')) return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
   const classCount = integer(settings[3][1], 2, 30);
   const reduction = integer(settings[4][1], 0, 10);
   const highlightDuplicates = toggle(settings[5][1]);
@@ -70,7 +75,26 @@ export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
     if (row[6]) student.separationGroup = row[6];
     ids.add(row[3]); positions.add(key);
   }
-  return { students, classCount, reduction, highlightDuplicates, privacyMode };
+  const session = { students, classCount, reduction, highlightDuplicates, privacyMode };
+  if (result) {
+    const actual = rowsOf(result.data, RESULT_HEADER.length);
+    const expected = rowsOf(resultSheet(session).data, RESULT_HEADER.length);
+    if (!same(actual[0] ?? [], RESULT_HEADER) || !same(actual.slice(1).map(csvRow).sort(), expected.slice(1).map(csvRow).sort())) {
+      return fail('편성결과와 복원 정보가 다릅니다. 웹앱에서 수정한 뒤 다시 저장하세요.');
+    }
+  }
+  return session;
+}
+
+function resultSheet(session: WorkSession): WorkbookSheet {
+  const rows: unknown[][] = [RESULT_HEADER];
+  for (let classNumber = 1; classNumber <= session.classCount + 1; classNumber++) {
+    const classId = classNumber <= session.classCount ? 'class-' + classNumber : null;
+    const label = classId === null ? '미배정' : classNumber <= KOREAN_CLASS_LABELS.length ? KOREAN_CLASS_LABELS[classNumber - 1] + '반' : classNumber + '반';
+    const members = session.students.filter(s => s.assignedClassId === classId).slice().sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.id.localeCompare(b.id));
+    members.forEach((s, index) => rows.push([s.currentGrade + 1, label, classId === null ? '' : index + 1, s.name, s.currentGrade, s.currentClass, s.currentNumber, s.placementLocked ? '켜짐' : '꺼짐']));
+  }
+  return { sheet: '편성결과', data: rows };
 }
 
 export function sessionSheets(session: WorkSession): WorkbookSheet[] {
@@ -86,10 +110,13 @@ export function sessionSheets(session: WorkSession): WorkbookSheet[] {
   return sheets;
 }
 
-// A small local OOXML writer for our fixed three-sheet schema. Strings are always
+// A local OOXML writer for the result view and three restoration sheets. Strings are always
 // inline text, never formulas, links, macros, external relationships, or HTML.
 export function buildWorkSessionWorkbook(session: WorkSession): Uint8Array {
-  const sheets = sessionSheets(session);
+  const core = sessionSheets(session);
+  core[2].data[2][1] = 2;
+  const sheets = [resultSheet(session), ...core];
+  parseWorkSession(sheets);
   const xml = (value: unknown) => {
     const text = String(value);
     if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\ud800-\udfff]/u.test(text)) return fail('엑셀에 저장할 수 없는 문자가 있습니다. 명단을 확인하세요.');
@@ -104,7 +131,7 @@ export function buildWorkSessionWorkbook(session: WorkSession): Uint8Array {
   put('_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relns}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
   put('xl/workbook.xml', `<workbook xmlns="${ns}" xmlns:r="${relns}"><sheets>` + sheets.map((s, i) => `<sheet name="${xml(s.sheet)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets></workbook>');
   put('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${relns}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + '</Relationships>');
-  const widths = [[8, 8, 8, 18, 16, 16, 56], [8, 8, 8, 40, 12, 18, 18], [22, 30]];
+  const widths = [[12, 12, 12, 18, 12, 12, 12, 18], [8, 8, 8, 18, 16, 16, 56], [8, 8, 8, 40, 12, 18, 18], [22, 30]];
   sheets.forEach((s, i) => {
     const rows = s.data.map((row, r) => `<row r="${r + 1}">` + row.map((value, c) => {
       const ref = String.fromCharCode(65 + c) + (r + 1);

@@ -35,6 +35,14 @@ describe('credential migration', () => {
 });
 
 describe('screen disclosure', () => {
+  it('provides one Excel save control and one combined file import control', () => {
+    const html = renderToStaticMarkup(<App />);
+    expect(html.match(/저장·다운로드<\/button>/g)).toHaveLength(1);
+    expect(html.match(/파일 불러오기<\/button>/g)).toHaveLength(1);
+    expect(html).not.toContain('결과 다운로드');
+    expect(html).not.toContain('작업 저장(.xlsx)');
+    expect(html).not.toContain('작업 불러오기');
+  });
   it('starts with privacy masking turned off as requested', () => {
     const html = renderToStaticMarkup(<App />);
     expect(html).toContain('개인정보 가림 꺼짐');
