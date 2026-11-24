@@ -4,7 +4,8 @@ import { DndContext, DragOverlay, MouseSensor, TouchSensor, useSensor, useSensor
 import { Download, Eye, EyeOff, FileSpreadsheet, Info, RefreshCw, ShieldCheck, Shuffle, Upload, X } from 'lucide-react';
 import type { Student } from './types';
 import { generateClassrooms, generateMockStudents } from './utils';
-import { parseRosterFile } from './rosterFile';
+import { parseAppFile } from './rosterFile';
+import { buildWorkSessionWorkbook } from './workSession';
 import { buildResultCSV, clearLegacyCredentials, validateAssignment } from './privacy';
 import { ClassColumn } from './components/ClassColumn';
 import { StudentCard } from './components/StudentCard';
@@ -27,9 +28,12 @@ const App: React.FC = () => {
   const [showHelp, setShowHelp] = useState(false);
   const [showPriority, setShowPriority] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [showSave, setShowSave] = useState(false);
+  const [saveAcknowledged, setSaveAcknowledged] = useState(false);
   const [exportMode, setExportMode] = useState<'code' | 'internal'>('code');
   const [exportAcknowledged, setExportAcknowledged] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const workInputRef = useRef<HTMLInputElement>(null);
   const revision = useRef(0);
   const workerRef = useRef<Worker | null>(null);
   const downloadUrls = useRef(new Set<string>());
@@ -61,9 +65,12 @@ const App: React.FC = () => {
     setShowExport(false);
     setExportMode('code');
     setExportAcknowledged(false);
+    setShowSave(false);
+    setSaveAcknowledged(false);
     setShowHelp(false);
     setShowPriority(false);
     if (inputRef.current) inputRef.current.value = '';
+    if (workInputRef.current) workInputRef.current.value = '';
     releaseDownloads();
     setCredentialsCleared(clearLegacyCredentials());
     setStatus('작업 데이터를 비웠습니다. 원본 파일과 이미 다운로드한 파일은 기기에 남습니다.');
@@ -77,6 +84,8 @@ const App: React.FC = () => {
         setPrivacyMode(true);
         setShowAnalysis(false);
         setShowExport(false);
+        setShowSave(false);
+        setSaveAcknowledged(false);
         setShowPriority(false);
         setExportAcknowledged(false);
         setActiveId(null);
@@ -104,8 +113,8 @@ const App: React.FC = () => {
     return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
   }, [students.length]);
 
-  const download = (content: string, filename: string) => {
-    const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8;' }));
+  const download = (content: BlobPart, filename: string, type = 'text/csv;charset=utf-8;') => {
+    const url = URL.createObjectURL(new Blob([content], { type }));
     downloadUrls.current.add(url);
     const link = document.createElement('a');
     link.href = url;
@@ -128,7 +137,22 @@ const App: React.FC = () => {
     link.remove();
   };
 
-  const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const saveWork = () => {
+    if (busy || !students.length || !saveAcknowledged) return;
+    try {
+      const bytes = buildWorkSessionWorkbook({ students, classCount, reduction, highlightDuplicates, privacyMode });
+      download(new Uint8Array(bytes).buffer, '반편성_작업저장.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      setShowSave(false);
+      setSaveAcknowledged(false);
+      setStatus('작업 파일을 저장했습니다. 다음에는 ‘작업 불러오기’로 이어서 작업하세요. 파일을 안전하게 보관하세요.');
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : '작업 저장에 실패했습니다. 현재 작업은 유지됩니다.');
+      setShowSave(false);
+      setSaveAcknowledged(false);
+    }
+  };
+
+  const upload = async (event: React.ChangeEvent<HTMLInputElement>, restoreOnly = false) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
@@ -138,15 +162,30 @@ const App: React.FC = () => {
     setShowAnalysis(false);
     setShowExport(false);
     setShowPriority(false);
-    setPrivacyMode(false);
-    setStatus('기기 안에서 명단 파일을 읽는 중입니다.');
+    setShowSave(false);
+    setSaveAcknowledged(false);
+    setStatus('기기 안에서 파일을 읽는 중입니다.');
     try {
-      const parsed = await parseRosterFile(file);
+      const parsed = await parseAppFile(file);
       if (revision.current !== currentRevision) return;
-      const pinnedError = lockedPlacementError(parsed, classrooms);
-      if (pinnedError) throw new Error(pinnedError);
-      setStudents(parsed);
-      setStatus(`${parsed.length}명을 불러왔습니다. 자동 분반을 실행하세요.`);
+      if (parsed.kind === 'session') {
+        const session = parsed.session;
+        setStudents(session.students);
+        setClassCount(session.classCount);
+        setReduction(session.reduction);
+        setHighlightDuplicates(session.highlightDuplicates);
+        setPrivacyMode(session.privacyMode);
+        const assigned = session.students.filter(s => s.assignedClassId).length;
+        const locked = session.students.filter(s => s.placementLocked).length;
+        setStatus(`작업을 복원했습니다. 전체 ${session.students.length}명 · 배정 ${assigned}명 · 고정 ${locked}명. 저장한 상태에서 이어서 작업하세요.`);
+      } else {
+        if (restoreOnly) throw new Error('작업 저장 파일이 아닙니다. 일반 명단은 ‘명단 불러오기’로 선택하세요.');
+        const pinnedError = lockedPlacementError(parsed.students, classrooms);
+        if (pinnedError) throw new Error(pinnedError);
+        setStudents(parsed.students);
+        setPrivacyMode(false);
+        setStatus(`${parsed.students.length}명을 불러왔습니다. 자동 분반을 실행하세요.`);
+      }
     } catch (error) {
       if (revision.current !== currentRevision) return;
       setStatus(error instanceof Error ? error.message : '명단 파일을 읽지 못했습니다. 양식을 확인하세요.');
@@ -267,11 +306,14 @@ const App: React.FC = () => {
           </label>
           <input ref={inputRef} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" onChange={upload} aria-label="학생 엑셀 또는 CSV 파일" />
           <button className="control" disabled={busy} onClick={() => inputRef.current?.click()}><Upload size={16} /> 명단 불러오기</button>
+          <input ref={workInputRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={event => upload(event, true)} aria-label="저장한 반편성 작업 파일" />
+          <button className="control" disabled={busy} onClick={() => workInputRef.current?.click()}><Upload size={16} /> 작업 불러오기</button>
           <button className="control" disabled={busy} onClick={() => {
             cancelPending(); setStudents(generateMockStudents(100)); setPrivacyMode(false); setShowAnalysis(false); setShowExport(false); setShowPriority(false);
             setStatus('가상 학생 100명을 생성했습니다. 자동 분반을 실행하세요.');
           }}><RefreshCw size={16} /> 예시 데이터 생성</button>
           <button className="control" onClick={downloadTemplate}><FileSpreadsheet size={16} /> 양식 받기</button>
+          <button className="control" disabled={busy || !students.length} onClick={() => { setSaveAcknowledged(false); setShowSave(true); }}><Download size={16} /> 작업 저장(.xlsx)</button>
           <button className="control" disabled={busy || !students.length} onClick={() => setShowPriority(true)}>우선 배치 · 고정 ({lockedCount}명)</button>
           <button className="control bg-indigo-600 text-white" disabled={busy || !students.length} onClick={autoAssign}>
             <Shuffle size={16} /> {busy ? '처리 중…' : '자동 분반 실행'}
@@ -285,7 +327,7 @@ const App: React.FC = () => {
 
       <section className="max-w-screen-2xl w-full mx-auto px-4 pt-4 space-y-3 no-print">
         <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-sm text-emerald-900">
-          학생 명단은 외부로 전송하거나 자동 저장하지 않습니다. 새로고침하거나 창을 닫으면 작업은 사라집니다.
+          학생 명단은 외부로 전송하거나 자동 저장하지 않습니다. 새로고침하거나 창을 닫기 전에 ‘작업 저장(.xlsx)’으로 저장하세요. 저장한 파일은 ‘작업 불러오기’로 이어서 사용할 수 있습니다.
           가림 모드는 화면 노출을 줄이는 기능이며, 탭을 벗어나거나 5분 동안 조작하지 않으면 자동으로 켜집니다.
         </div>
         {!credentialsCleared && <div role="alert" className="bg-amber-50 border border-amber-300 rounded-xl p-4">
@@ -311,6 +353,7 @@ const App: React.FC = () => {
         {!students.length ? <div className="max-w-2xl mx-auto my-12 bg-white border rounded-2xl p-8 space-y-4">
           <h2 className="text-xl font-bold">학생 명단을 기기 안에서 처리하세요</h2>
           <p>양식에 맞춘 엑셀(.xlsx) 또는 CSV를 불러온 뒤 자동 분반을 실행하세요. API 키와 인터넷을 통한 AI 요청이 필요하지 않습니다.</p>
+          <p>이전에 저장한 작업이 있으면 ‘작업 불러오기’로 명단·배정반·고정 상태와 설정을 복원하세요.</p>
           <p className="text-sm text-slate-600">이름·성별·그룹과 필요한 분류만 사용하세요. 주민등록번호, 연락처, 상담 기록, 상세한 가정 사정은 입력하지 마세요.</p>
           <p className="text-sm text-slate-600">인터넷을 끊고 사용하려면 로컬 실행 배포본을 이용하세요. 웹페이지를 처음 여는 과정에는 호스팅 접속 기록이 남을 수 있습니다.</p>
         </div> :
@@ -336,6 +379,17 @@ const App: React.FC = () => {
           cancelPending(); setStudents(prev => prev.map(s => ({ ...s, placementLocked: false })));
           setStatus('우선 배치 고정을 모두 해제했습니다. 다음 자동 분반에서 전체 학생을 다시 계산합니다.');
         }} />}
+
+      {showSave && <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print" role="dialog" aria-modal="true" aria-labelledby="save-title">
+        <div className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4">
+          <div className="flex justify-between items-center"><h2 id="save-title" className="text-xl font-bold">작업 저장</h2>
+            <button aria-label="작업 저장 닫기" onClick={() => { setShowSave(false); setSaveAcknowledged(false); }}><X /></button></div>
+          <p className="text-sm">학생 {students.length}명의 이름·성별·그룹·비고, 배정반·고정 상태·분리그룹과 반 수·지원 감축·화면 설정을 저장합니다. 미배정 학생도 포함합니다.</p>
+          <p className="text-sm bg-amber-50 text-amber-900 p-3 rounded-lg">작업 파일은 암호화되지 않은 엑셀 파일이며 가림을 켜도 실명이 포함됩니다. 학교가 정한 안전한 위치에 보관하세요. 파일은 서버로 전송하지 않습니다.</p>
+          <label className="flex gap-2 text-sm"><input type="checkbox" checked={saveAcknowledged} onChange={e => setSaveAcknowledged(e.target.checked)} />개인정보가 포함된 작업 파일을 안전하게 보관하겠습니다.</label>
+          <button className="control bg-indigo-600 text-white" disabled={!saveAcknowledged || busy} onClick={saveWork}><Download size={16} /> 엑셀 작업 파일 저장</button>
+        </div>
+      </div>}
 
       {showExport && <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print" role="dialog" aria-modal="true" aria-labelledby="export-title">
         <div className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4">
@@ -370,7 +424,7 @@ const App: React.FC = () => {
             <li>자동 분반은 설정창이나 CSV에서 우선 배치로 지정한 학생만 고정합니다. 나머지 학생은 고정 표시 없이 배정됩니다. 일반 카드 드래그는 고정하지 않습니다. 고정된 학생을 옮기려면 먼저 고정을 해제하세요.</li>
             <li>가림을 해제해 상세 검증과 반별 현황을 확인합니다. 카드를 드래그해 수동 조정할 수 있습니다.</li>
             <li>쌍둥이 등 함께 배정하면 안 되는 학생은 담당자가 관계를 확인하고 서로 다른 반에 우선 배치하세요. 조건이 충돌하면 검증 경고가 표시됩니다.</li>
-            <li>내보낼 항목을 확인해 결과를 저장하고 작업 종료로 화면 데이터를 비웁니다. 원본과 다운로드 파일은 별도로 관리합니다.</li>
+            <li>이어 작업하려면 ‘작업 저장(.xlsx)’으로 저장하고, 다음에 ‘작업 불러오기’로 명단·배정·고정·설정을 복원하세요. 최종 제출용 파일은 ‘결과 다운로드’를 사용합니다. 원본과 저장 파일은 안전하게 관리합니다.</li>
           </ol>
           <p className="text-sm text-slate-600">기존 버전에서 입력한 API 키는 더 이상 사용하지 않으며 저장소에서 삭제를 시도합니다. 이미 노출되었을 수 있는 키는 발급처에서 폐기·재발급하세요.</p>
         </div>
@@ -380,3 +434,4 @@ const App: React.FC = () => {
   );
 };
 export default App;
+

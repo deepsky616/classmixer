@@ -1,13 +1,14 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import { MAX_FILE_BYTES, MAX_STUDENTS, parseCSV, parseStudentCSV } from './csv';
 import type { Student } from './types';
+import { isWorkSession, parseWorkSession, type WorkSession, type WorkbookSheet } from './workSession';
 
 const MAX_EXPANDED_BYTES = 16 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 256;
 const invalidWorkbook = () => new Error('엑셀 파일을 읽지 못했습니다. .xlsx 형식의 명단인지 확인하세요.');
 
 // Bound both compressed and expanded data before the parser allocates sheet arrays.
-export function inspectWorkbookArchive(buffer: ArrayBuffer): void {
+export function inspectWorkbookArchive(buffer: ArrayBuffer): { hasFormulas: boolean } {
   const bytes = new Uint8Array(buffer);
   if (bytes.length > MAX_FILE_BYTES) throw new Error('명단 파일은 2MB 이하여야 합니다.');
   if (bytes.length < 22) throw invalidWorkbook();
@@ -54,8 +55,10 @@ export function inspectWorkbookArchive(buffer: ArrayBuffer): void {
   try {
     sheets = unzipSync(bytes, { filter: entry => /^xl\/worksheets\/[^/]+\.xml$/.test(entry.name) });
   } catch { throw invalidWorkbook(); }
+  let hasFormulas = false;
   for (const content of Object.values(sheets)) {
     const xml = strFromU8(content);
+    hasFormulas ||= /<(?:\w+:)?f\b/.test(xml);
     // Formatting-only cells may otherwise force allocation of enormous sparse ranges.
     const checkReference = (reference: string) => {
       const match = /^([A-Z]+)([0-9]+)$/i.exec(reference);
@@ -71,6 +74,7 @@ export function inspectWorkbookArchive(buffer: ArrayBuffer): void {
       for (const reference of match[1].split(':')) checkReference(reference);
     }
   }
+  return { hasFormulas };
 }
 
 export function parseWorkbookRows(rows: unknown[][]): Student[] {
@@ -94,18 +98,31 @@ export function parseWorkbookRows(rows: unknown[][]): Student[] {
   return parseStudentCSV(csv);
 }
 
-export async function parseRosterFile(file: File): Promise<Student[]> {
+export type AppFile = { kind: 'roster'; students: Student[] } | { kind: 'session'; session: WorkSession };
+
+export async function parseAppFile(file: File): Promise<AppFile> {
   if (file.size > MAX_FILE_BYTES) throw new Error('명단 파일은 2MB 이하여야 합니다.');
-  if (/\.csv$/i.test(file.name)) return parseCSV(file);
+  if (/\.csv$/i.test(file.name)) return { kind: 'roster', students: await parseCSV(file) };
   if (!/\.xlsx$/i.test(file.name)) throw new Error('엑셀(.xlsx) 또는 CSV 명단을 선택하세요.');
   const buffer = await file.arrayBuffer();
-  inspectWorkbookArchive(buffer);
-  let rows: unknown[][];
+  const inspection = inspectWorkbookArchive(buffer);
+  let sheets: WorkbookSheet[];
   try {
     // Bundled browser parser: never fetches or uploads a student file.
-    const { readSheet } = await import('read-excel-file/universal');
-    rows = await readSheet(buffer, 1, { trim: false, parseNumber: value => value });
+    const { default: readWorkbook } = await import('read-excel-file/universal');
+    sheets = await readWorkbook(buffer, { trim: false, parseNumber: value => value });
   } catch { throw invalidWorkbook(); }
-  return parseWorkbookRows(rows);
+  if (isWorkSession(sheets)) {
+    if (inspection.hasFormulas) throw new Error('작업 파일에는 수식을 사용할 수 없습니다. 작업 저장으로 받은 파일을 선택하세요.');
+    return { kind: 'session', session: parseWorkSession(sheets) };
+  }
+  if (!sheets.length) throw invalidWorkbook();
+  return { kind: 'roster', students: parseWorkbookRows(sheets[0].data) };
+}
+
+export async function parseRosterFile(file: File): Promise<Student[]> {
+  const parsed = await parseAppFile(file);
+  if (parsed.kind === 'session') throw new Error('작업 저장 파일은 작업 불러오기로 선택하세요.');
+  return parsed.students;
 }
 
