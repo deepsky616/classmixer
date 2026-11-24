@@ -55,9 +55,9 @@ describe('Excel work session round trip', () => {
     const sheets = await readWorkbook(Buffer.from(buildWorkSessionWorkbook(original)));
     expect(sheets[0].data).toEqual([
       ['진급학년', '진급반', '진급번호', '이름', '현재학년', '현재학급', '현재번호', '우선배치고정'],
-      [4, '나반', 1, original.students[1].name, 3, '1', 2, '꺼짐'],
-      [4, '마반', 1, original.students[0].name, 3, '1', 1, '켜짐'],
-      [4, '미배정', null, original.students[2].name, 3, '1', 3, '꺼짐'],
+      [4, '나반', 1, original.students[1].name, 3, '1', 2, null],
+      [4, '마반', 1, original.students[0].name, 3, '1', 1, '고정'],
+      [4, '미배정', null, original.students[2].name, 3, '1', 3, null],
     ]);
   });
   it('continues to import earlier three-sheet work files', async () => {
@@ -67,7 +67,30 @@ describe('Excel work session round trip', () => {
     zip['xl/workbook.xml'] = strToU8(strFromU8(zip['xl/workbook.xml']).replace(/<sheet name="편성결과"[^>]*\/>/, ''));
     zip['xl/_rels/workbook.xml.rels'] = strToU8(strFromU8(zip['xl/_rels/workbook.xml.rels']).replace(/<Relationship Id="rId1"[^>]*\/>/, ''));
     zip['[Content_Types].xml'] = strToU8(strFromU8(zip['[Content_Types].xml']).replace(/<Override PartName="\/xl\/worksheets\/sheet1.xml"[^>]*\/>/, ''));
-    zip['xl/worksheets/sheet4.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet4.xml']).replace('<c r="B3"><v>2</v></c>', '<c r="B3"><v>1</v></c>'));
+    zip['xl/worksheets/sheet4.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet4.xml']).replace('<c r="B3"><v>3</v></c>', '<c r="B3"><v>1</v></c>'));
+    const parsed = await parseAppFile(asFile(zipSync(zip)));
+    if (parsed.kind !== 'session') throw new Error('not a session');
+    expect(normalize(parsed.session)).toEqual(normalize(original));
+  });
+  it('keeps restoration data in a hidden sheet while retaining every student in the visible results', async () => {
+    const original = session();
+    const bytes = buildWorkSessionWorkbook(original);
+    const zip = unzipSync(bytes);
+    const workbook = strFromU8(zip['xl/workbook.xml']);
+    expect(workbook).toMatch(/<sheet name="배정상태"[^>]*state="hidden"/);
+    expect(workbook).not.toMatch(/<sheet name="편성결과"[^>]*state="hidden"/);
+    const sheets = await readWorkbook(Buffer.from(bytes));
+    expect(sheets[0].data.slice(1)).toHaveLength(3);
+    expect(sheets[0].data.slice(1).filter(row => row[7] === '고정')).toHaveLength(1);
+    expect(sheets[0].data.slice(1).filter(row => row[7] === null)).toHaveLength(2);
+    expect(normalize(parseWorkSession(sheets))).toEqual(normalize(original));
+  });
+  it('continues to restore earlier result files with on/off pin labels', async () => {
+    const original = session();
+    const zip = unzipSync(buildWorkSessionWorkbook(original));
+    zip['xl/worksheets/sheet4.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet4.xml']).replace('<c r="B3"><v>3</v></c>', '<c r="B3"><v>2</v></c>'));
+    zip['xl/worksheets/sheet1.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet1.xml']).replace(/(<c r="H(\d+)"[^>]*><is><t[^>]*>)([^<]*)(<\/t><\/is><\/c>)/g,
+      (full, before, row, value, after) => Number(row) === 1 ? full : before + (value === '고정' ? '켜짐' : '꺼짐') + after));
     const parsed = await parseAppFile(asFile(zipSync(zip)));
     if (parsed.kind !== 'session') throw new Error('not a session');
     expect(normalize(parsed.session)).toEqual(normalize(original));

@@ -50,7 +50,8 @@ export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
   const settings = rowsOf(sheets[2].data, 2);
   if (settings.length !== SETTING_NAMES.length + 1 || !same(settings[0], ['항목', '값']) ||
       !same(settings.slice(1).map(row => row[0]), SETTING_NAMES) || settings[1][1] !== FORMAT) return fail();
-  if (settings[2][1] !== (unified ? '2' : '1')) return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
+  const version = settings[2][1];
+  if (!(unified ? ['2', '3'].includes(version) : version === '1')) return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
   const classCount = integer(settings[3][1], 2, 30);
   const reduction = integer(settings[4][1], 0, 10);
   const highlightDuplicates = toggle(settings[5][1]);
@@ -78,7 +79,7 @@ export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
   const session = { students, classCount, reduction, highlightDuplicates, privacyMode };
   if (result) {
     const actual = rowsOf(result.data, RESULT_HEADER.length);
-    const expected = rowsOf(resultSheet(session).data, RESULT_HEADER.length);
+    const expected = rowsOf(resultSheet(session, version === '2').data, RESULT_HEADER.length);
     if (!same(actual[0] ?? [], RESULT_HEADER) || !same(actual.slice(1).map(csvRow).sort(), expected.slice(1).map(csvRow).sort())) {
       return fail('편성결과와 복원 정보가 다릅니다. 웹앱에서 수정한 뒤 다시 저장하세요.');
     }
@@ -86,13 +87,13 @@ export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
   return session;
 }
 
-function resultSheet(session: WorkSession): WorkbookSheet {
+function resultSheet(session: WorkSession, legacyDisplay = false): WorkbookSheet {
   const rows: unknown[][] = [RESULT_HEADER];
   for (let classNumber = 1; classNumber <= session.classCount + 1; classNumber++) {
     const classId = classNumber <= session.classCount ? 'class-' + classNumber : null;
     const label = classId === null ? '미배정' : classNumber <= KOREAN_CLASS_LABELS.length ? KOREAN_CLASS_LABELS[classNumber - 1] + '반' : classNumber + '반';
     const members = session.students.filter(s => s.assignedClassId === classId).slice().sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.id.localeCompare(b.id));
-    members.forEach((s, index) => rows.push([s.currentGrade + 1, label, classId === null ? '' : index + 1, s.name, s.currentGrade, s.currentClass, s.currentNumber, s.placementLocked ? '켜짐' : '꺼짐']));
+    members.forEach((s, index) => rows.push([s.currentGrade + 1, label, classId === null ? '' : index + 1, s.name, s.currentGrade, s.currentClass, s.currentNumber, s.placementLocked ? (legacyDisplay ? '켜짐' : '고정') : (legacyDisplay ? '꺼짐' : '')]));
   }
   return { sheet: '편성결과', data: rows };
 }
@@ -114,7 +115,7 @@ export function sessionSheets(session: WorkSession): WorkbookSheet[] {
 // inline text, never formulas, links, macros, external relationships, or HTML.
 export function buildWorkSessionWorkbook(session: WorkSession): Uint8Array {
   const core = sessionSheets(session);
-  core[2].data[2][1] = 2;
+  core[2].data[2][1] = 3;
   const sheets = [resultSheet(session), ...core];
   parseWorkSession(sheets);
   const xml = (value: unknown) => {
@@ -129,7 +130,7 @@ export function buildWorkSessionWorkbook(session: WorkSession): Uint8Array {
   const put = (path: string, content: string) => { files[path] = strToU8(declaration + content); };
   put('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '</Types>');
   put('_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relns}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
-  put('xl/workbook.xml', `<workbook xmlns="${ns}" xmlns:r="${relns}"><sheets>` + sheets.map((s, i) => `<sheet name="${xml(s.sheet)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets></workbook>');
+  put('xl/workbook.xml', `<workbook xmlns="${ns}" xmlns:r="${relns}"><sheets>` + sheets.map((s, i) => `<sheet name="${xml(s.sheet)}" sheetId="${i + 1}" r:id="rId${i + 1}"${s.sheet === '배정상태' ? ' state="hidden"' : ''}/>`).join('') + '</sheets></workbook>');
   put('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${relns}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + '</Relationships>');
   const widths = [[12, 12, 12, 18, 12, 12, 12, 18], [8, 8, 8, 18, 16, 16, 56], [8, 8, 8, 40, 12, 18, 18], [22, 30]];
   sheets.forEach((s, i) => {
