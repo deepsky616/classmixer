@@ -27,6 +27,9 @@ const server = createServer(async (request, response) => {
     if (!actual.startsWith(root + sep) || !Object.hasOwn(types, extname(actual))) throw new Error();
     const body = await readFile(actual);
     response.setHeader('Content-Type', types[extname(actual)]);
+    if (pathname === '/templates/반편성_양식.xlsx') {
+      response.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent('반편성_양식.xlsx'));
+    }
     response.writeHead(200);
     response.end(request.method === 'HEAD' ? undefined : body);
   } catch { response.writeHead(404); response.end('Not found'); }

@@ -4,7 +4,7 @@ node_modules
 .env.*
 *.csv
 *.xlsx
-!public/templates/classmixer-roster.xlsx
+!public/templates/반편성_양식.xlsx
 *.classmixer
 coverage
 tests
