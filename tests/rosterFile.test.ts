@@ -12,23 +12,26 @@ const file = () => new File([asArrayBuffer(asset)], '반편성_양식.xlsx');
 describe('readable Excel download template', () => {
   it('contains only the seven requested fields, with no separation or priority columns', async () => {
     const rows = await readSheet(asset, 1);
-    expect(rows[0]).toEqual(['학년', '학급', '번호', '이름', '성별(남/여)', '그룹(A/B/C)', '비고']);
+    expect(rows[0]).toEqual(['학년', '학급', '번호', '이름', '성별(남/여)', '그룹(A/B/C)', '비고(전출/유예/면제/유급/도움/학습/쌍둥이/가정/관계/적응)']);
     expect(rows[0]).toEqual(STUDENT_CSV_HEADER);
     expect(rows[0]).not.toContain('분리그룹');
     expect(rows[0]).not.toContain('우선배치반');
   });
-  it('persists readable widths, a frozen header, numeric values and a writing guide', async () => {
+  it('preserves the original header and example rows with only column widths added', async () => {
     const zip = unzipSync(asset);
     const xml = strFromU8(zip['xl/worksheets/sheet1.xml']);
     const columns = [...xml.matchAll(/<(?:\w+:)?col\b([^>]+)\/?\s*>/g)].map(match => Number(/\bwidth="([^"]+)"/.exec(match[1])?.[1]));
     expect(columns).toHaveLength(7);
-    expect(columns.every(width => width >= 10)).toBe(true);
-    expect(columns[3]).toBeGreaterThanOrEqual(20);
-    expect(xml).toContain('state="frozen"');
+    expect(columns.every(width => width >= 8)).toBe(true);
+    expect(columns[6]).toBeGreaterThanOrEqual(54);
+    expect(xml).not.toContain('state="frozen"');
+    const workbook = strFromU8(zip['xl/workbook.xml']);
+    expect([...workbook.matchAll(/<(?:\w+:)?sheet\b/g)]).toHaveLength(1);
     const rows = await readSheet(asset, 1);
-    expect(rows[1].slice(0, 3)).toEqual([3, 1, 1]);
-    const guide = await readSheet(asset, '작성안내');
-    expect(guide.some(row => String(row[0]).includes('비고'))).toBe(true);
+    expect(rows.slice(1)).toEqual([
+      [3, 1, 1, '예시학생가', '남', 'A', null],
+      [3, 1, 2, '예시학생나', '여', 'B', null],
+    ]);
   });
   it('round-trips the actual downloadable workbook through the browser import path', async () => {
     const parsed = await parseRosterFile(file());

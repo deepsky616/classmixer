@@ -361,7 +361,7 @@ const App: React.FC = () => {
         <div className="bg-white rounded-2xl p-6 max-w-xl space-y-4">
           <div className="flex justify-between"><h2 id="help-title" className="text-xl font-bold">ClassMixer 사용법</h2><button aria-label="사용법 닫기" onClick={() => setShowHelp(false)}><X /></button></div>
           <ol className="list-decimal pl-5 space-y-3">
-            <li>‘양식 받기’로 열 너비가 조정된 엑셀(.xlsx) 파일을 받습니다. 학년·학급·번호·이름·성별·그룹·비고 7개 열만 작성하고 ‘명단 불러오기’로 선택하세요. 기존 CSV도 지원합니다.</li>
+            <li>‘양식 받기’로 받은 양식에 학년, 학급, 번호를 각각 다른 열로 입력하고 이름, 성별, A/B/C 그룹을 채웁니다. 비고는 열 제목에 적힌 분류를 사용하세요. 작성한 엑셀(.xlsx) 또는 기존 CSV를 ‘명단 불러오기’로 선택합니다.</li>
             <li>진급 반 수와 지원 감축값을 정합니다. 지원 감축은 도움반 학생 1명당 추가로 고려하는 인원입니다.</li>
             <li>명단을 불러온 뒤 ‘우선 배치 · 고정’에서 먼저 배치할 학생의 반을 선택합니다. 기본 양식에는 분리그룹과 우선배치반 열을 넣지 않습니다.</li>
             <li>자동 분반은 설정창이나 CSV에서 우선 배치로 지정한 학생만 고정합니다. 나머지 학생은 고정 표시 없이 배정됩니다. 일반 카드 드래그는 고정하지 않습니다. 고정된 학생을 옮기려면 먼저 고정을 해제하세요.</li>
