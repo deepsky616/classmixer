@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { Student, StudentCategory } from '../types';
 import { Users, User } from 'lucide-react';
 import { CATEGORY_CONFIG, EXCLUDED_CATEGORIES } from '../constants';
-import { isBalancedRemark } from '../assignmentPolicy';
+import { isBalancedRemark, originClassKey } from '../assignmentPolicy';
 
 interface Props {
   students: Student[];
@@ -28,15 +28,17 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
     };
 
     // Origin Class Analysis
-    const originClasses = [...new Set(students.map(s => s.currentClass))].sort((a: string, b: string) => a.localeCompare(b, undefined, {numeric: true}));
+    const originClasses = [...new Map(students.map(s => [originClassKey(s), s])).entries()].sort(([a], [b]) => a.localeCompare(b, undefined, {numeric: true}));
+    const multipleGrades = new Set(students.map(s => s.currentGrade)).size > 1;
     
-    const originStats = originClasses.map(cls => {
-        const classStudents = students.filter(s => s.currentClass === cls);
+    const originStats = originClasses.map(([cls, sample]) => {
+        const classStudents = students.filter(s => originClassKey(s) === cls);
         const classActive = classStudents.filter(s => !EXCLUDED_CATEGORIES.includes(s.category));
         const classExcluded = classStudents.filter(s => EXCLUDED_CATEGORIES.includes(s.category));
 
         return {
             id: cls,
+            label: multipleGrades ? `${sample.currentGrade}학년 ${sample.currentClass}반` : `${sample.currentClass}반`,
             activeTotal: classActive.length,
             excludedTotal: classExcluded.length,
             activeMale: classActive.filter(s => s.gender === 'M').length,
@@ -160,7 +162,7 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
                 {stats.originStats.map(os => (
                     <div key={os.id} className="flex justify-between items-center text-[10px] bg-white px-1.5 py-0.5 rounded border border-gray-100">
                         <div className="flex items-center gap-1.5">
-                            <span className="font-medium text-gray-600 w-6">{os.id}반</span>
+                            <span className="font-medium text-gray-600 min-w-6 whitespace-nowrap">{os.label}</span>
                             <span className="text-gray-800">
                                 {os.activeTotal}<span className="text-gray-400 text-[9px]">{os.excludedTotal > 0 ? `(${os.excludedTotal})` : ''}</span>
                             </span>

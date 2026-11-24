@@ -378,12 +378,13 @@ const App: React.FC = () => {
       </div>}
 
       {showHelp && <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print" role="dialog" aria-modal="true" aria-labelledby="help-title">
-        <div className="bg-white rounded-2xl p-6 max-w-xl space-y-4">
+        <div className="bg-white rounded-2xl p-6 max-w-xl w-full max-h-[90vh] overflow-y-auto space-y-4">
           <div className="flex justify-between"><h2 id="help-title" className="text-xl font-bold">ClassMixer 사용법</h2><button aria-label="사용법 닫기" onClick={() => setShowHelp(false)}><X /></button></div>
           <ol className="list-decimal pl-5 space-y-3">
             <li>‘양식 받기’로 받은 양식에 학년, 학급, 번호를 각각 다른 열로 입력하고 이름, 성별, A/B/C 그룹을 채웁니다. 비고는 열 제목에 적힌 분류를 사용하세요. 작성한 엑셀(.xlsx) 또는 기존 CSV를 ‘파일 불러오기’로 선택합니다.</li>
             <li>진급 반 수와 지원 감축값을 정합니다. 지원 감축은 도움반 학생 1명당 추가로 고려하는 인원입니다.</li>
             <li>전출·유예·면제·유급은 인원 계산과 비고 균등 배분에서 제외합니다. 쌍둥이는 인원에는 포함하지만 비고 균등 배분에서는 제외합니다. 도움·학습·가정·관계·적응은 전체 수와 분류별 수가 반별로 고르게 배분되도록 계산합니다.</li>
+            <li>자동 분반 우선순위는 0) 지원 감축을 반영한 반별 인원 1) 비고 학생 균등 배분 2) 이전 학급별 남녀 수 3) 이전 학급별 A/B/C 수입니다. 앞선 조건이 같을 때 다음 기준을 적용하며 우선 배치 고정은 유지합니다.</li>
             <li>명단을 불러온 뒤 ‘우선 배치 · 고정’에서 먼저 배치할 학생의 반을 선택합니다. 기본 양식에는 분리그룹과 우선배치반 열을 넣지 않습니다.</li>
             <li>자동 분반은 설정창이나 CSV에서 우선 배치로 지정한 학생만 고정합니다. 나머지 학생은 고정 표시 없이 배정됩니다. 일반 카드 드래그는 고정하지 않습니다. 고정된 학생을 옮기려면 먼저 고정을 해제하세요.</li>
             <li>가림을 해제해 상세 검증과 반별 현황을 확인합니다. 카드를 드래그해 수동 조정할 수 있습니다.</li>

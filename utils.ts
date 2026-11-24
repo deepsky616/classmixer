@@ -1,7 +1,7 @@
 import { Student, Classroom, StudentCategory, Gender, AcademicLevel } from './types';
 import { v4 as uuidv4 } from 'uuid';
 import { KOREAN_CLASS_LABELS } from './constants';
-import { isCountedStudent as isActive, isBalancedRemark as isRemark } from './assignmentPolicy';
+import { isCountedStudent as isActive, isBalancedRemark as isRemark, originClassKey } from './assignmentPolicy';
 export { parseCSV } from './csv';
 import { lockedPlacementError } from './placements';
 
@@ -57,7 +57,8 @@ const givenName = (s: Student) => s.name.length > 1 ? s.name.slice(1) : s.name;
 interface Bucket {
   total: number;
   load: number;
-  special: number;
+  originGender: Map<string, number>;
+  originLevel: Map<string, number>;
   gender: Map<string, number>;
   level: Map<string, number>;
   origin: Map<string, number>;
@@ -67,7 +68,7 @@ interface Bucket {
   groups: Map<string, number>;
 }
 const bucket = (): Bucket => ({
-  total: 0, load: 0, special: 0, gender: new Map(), level: new Map(),
+  total: 0, load: 0, originGender: new Map(), originLevel: new Map(), gender: new Map(), level: new Map(),
   origin: new Map(), remarkTotal: 0, remark: new Map(), names: new Map(), groups: new Map(),
 });
 const count = (map: Map<string, number>, key: string) => map.get(key) ?? 0;
@@ -75,10 +76,10 @@ const increment = (map: Map<string, number>, key: string, amount: number) => map
 const squareDelta = (value: number, amount: number) => (value + amount) ** 2 - value ** 2;
 
 // At fixed totals, minimizing the sum of squares minimizes imbalance.
-// Compare priorities in order: effective load/support, all remark students,
-// each remark category, then gender/level/origin. Lower priorities cannot
-// outweigh a better remark distribution, even for large rosters.
-export const ASSIGNMENT_WEIGHTS = { load: 1000, special: 5000, gender: 25, level: 15, origin: 3, remark: 10, total: 1 } as const;
+// Compare the user's priorities lexicographically: effective load, remark totals
+// and types, gender within each origin class, then levels within each origin.
+// Overall gender/level totals are only tie-breakers after those priorities.
+export const ASSIGNMENT_WEIGHTS = { load: 1000, gender: 25, level: 15, origin: 3, remark: 10, total: 1 } as const;
 
 export function autoAssignStudents(students: Student[], classrooms: Classroom[], specialEdReduction = 2): Student[] {
   const lockedError = lockedPlacementError(students, classrooms);
@@ -92,34 +93,36 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
   const states = new Map(classrooms.map(c => [c.id, bucket()]));
   const weights = ASSIGNMENT_WEIGHTS;
   const loadOf = (s: Student) => isActive(s) ? 1 + (s.category === StudentCategory.SpecialEd ? reduction : 0) : 0;
-  type Score = [number, number, number, number];
-  const zero: Score = [0, 0, 0, 0];
-  const sum = (...scores: Score[]): Score => scores.reduce<Score>((a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]], [0, 0, 0, 0]);
+  type Score = [number, number, number, number, number, number];
+  const zero: Score = [0, 0, 0, 0, 0, 0];
+  const sum = (...scores: Score[]): Score => scores.reduce<Score>((a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3], a[4] + b[4], a[5] + b[5]], [0, 0, 0, 0, 0, 0]);
   const less = (a: Score, b: Score): boolean => {
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
     return false;
   };
   const delta = (state: Bucket, s: Student, direction: number): Score => [
-    weights.load * squareDelta(state.load, direction * loadOf(s)) +
-      (s.category === StudentCategory.SpecialEd ? weights.special * squareDelta(state.special, direction) : 0),
+    weights.load * squareDelta(state.load, direction * loadOf(s)),
     isRemark(s) ? squareDelta(state.remarkTotal, direction) : 0,
     isRemark(s) ? weights.remark * squareDelta(count(state.remark, s.category), direction) : 0,
+    squareDelta(count(state.originGender, originClassKey(s) + ':' + s.gender), direction),
+    squareDelta(count(state.originLevel, originClassKey(s) + ':' + s.level), direction),
     weights.total * squareDelta(state.total, direction) +
-      weights.origin * squareDelta(count(state.origin, s.currentClass), direction) +
+      weights.origin * squareDelta(count(state.origin, originClassKey(s)), direction) +
       weights.gender * squareDelta(count(state.gender, s.gender), direction) +
       weights.level * squareDelta(count(state.level, s.level), direction),
   ];
   const add = (state: Bucket, s: Student, direction: number) => {
     state.total += direction;
     state.load += direction * loadOf(s);
-    increment(state.origin, s.currentClass, direction);
+    increment(state.origin, originClassKey(s), direction);
     increment(state.names, givenName(s), direction);
     if (s.separationGroup) increment(state.groups, s.separationGroup, direction);
     if (isActive(s)) {
+      increment(state.originGender, originClassKey(s) + ':' + s.gender, direction);
+      increment(state.originLevel, originClassKey(s) + ':' + s.level, direction);
       increment(state.gender, s.gender, direction);
       increment(state.level, s.level, direction);
     }
-    if (s.category === StudentCategory.SpecialEd) state.special += direction;
     if (isRemark(s)) {
       state.remarkTotal += direction;
       increment(state.remark, s.category, direction);
@@ -168,9 +171,14 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
     } else { add(stateA, a, 1); add(stateB, b, 1); }
     return improve;
   };
-  // Search across class boundaries for remark swaps, rather than only nearby
-  // input rows. A swap of equally weighted students preserves class load.
-  const improveRemarks = (): boolean => {
+  const mapNeedsBalancing = (a: Map<string, number>, b: Map<string, number>) =>
+    [...new Set([...a.keys(), ...b.keys()])].some(key => Math.abs(count(a, key) - count(b, key)) > 1);
+  const mapSwapDelta = (a: Map<string, number>, b: Map<string, number>, from: string, to: string) => from === to ? 0 :
+    squareDelta(count(a, from), -1) + squareDelta(count(a, to), 1) +
+    squareDelta(count(b, to), -1) + squareDelta(count(b, from), 1);
+  // Search across class boundaries for remark and origin-specific swaps rather
+  // than only nearby input rows. Equally weighted students preserve class load.
+  const improveDistributions = (): boolean => {
     let swaps = 0;
     for (let i = 0; i < classrooms.length; i++) {
       for (let j = i + 1; j < classrooms.length; j++) {
@@ -178,19 +186,28 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
         while (changed && swaps < active.length) {
           changed = false;
           const source = states.get(classrooms[i].id)!, target = states.get(classrooms[j].id)!;
+          if (Math.abs(source.remarkTotal - target.remarkTotal) <= 1 &&
+              !mapNeedsBalancing(source.remark, target.remark) &&
+              !mapNeedsBalancing(source.originGender, target.originGender) &&
+              !mapNeedsBalancing(source.originLevel, target.originLevel)) break;
           const left = ordered.filter(s => s.assignedClassId === classrooms[i].id);
           const right = ordered.filter(s => s.assignedClassId === classrooms[j].id);
           search: for (const a of left) for (const b of right) {
             if ((a.category === StudentCategory.SpecialEd) !== (b.category === StudentCategory.SpecialEd)) continue;
             const change = Number(isRemark(b)) - Number(isRemark(a));
             const totalDelta = squareDelta(source.remarkTotal, change) + squareDelta(target.remarkTotal, -change);
-            if (totalDelta > 0 || (change === 0 && a.category === b.category)) continue;
+            if (totalDelta > 0) continue;
             let categoryDelta = 0;
-            for (const category of new Set([a.category, b.category])) {
+            for (const category of a.category === b.category ? [] : [a.category, b.category]) {
               const amount = Number(isRemark(b) && b.category === category) - Number(isRemark(a) && a.category === category);
               categoryDelta += squareDelta(count(source.remark, category), amount) + squareDelta(count(target.remark, category), -amount);
             }
-            if ((totalDelta < 0 || (totalDelta === 0 && categoryDelta < 0)) && trySwap(a, b)) {
+            let improves = totalDelta < 0 || (totalDelta === 0 && categoryDelta < 0);
+            if (totalDelta === 0 && categoryDelta === 0) {
+              const genderDelta = mapSwapDelta(source.originGender, target.originGender, originClassKey(a) + ':' + a.gender, originClassKey(b) + ':' + b.gender);
+              improves = genderDelta < 0 || (genderDelta === 0 && mapSwapDelta(source.originLevel, target.originLevel, originClassKey(a) + ':' + a.level, originClassKey(b) + ':' + b.level) < 0);
+            }
+            if (improves && trySwap(a, b)) {
               swaps++; changed = true; break search;
             }
           }
@@ -219,7 +236,7 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
         changed = true;
       }
     }
-    changed = improveRemarks() || changed;
+    changed = improveDistributions() || changed;
     const reach = Math.min(32, active.length - 1);
     for (let i = 0; i < active.length; i++) {
       for (let offset = 1; offset <= reach && i + offset < active.length; offset++) {

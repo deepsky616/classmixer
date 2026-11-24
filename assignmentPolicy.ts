@@ -10,3 +10,4 @@ export const BALANCED_REMARK_CATEGORIES: StudentCategory[] = [
 ];
 export const isCountedStudent = (student: Student): boolean => !EXCLUDED_CATEGORIES.includes(student.category);
 export const isBalancedRemark = (student: Student): boolean => BALANCED_REMARK_CATEGORIES.includes(student.category);
+export const originClassKey = (student: Pick<Student, 'currentGrade' | 'currentClass'>): string => `${student.currentGrade}:${student.currentClass}`;

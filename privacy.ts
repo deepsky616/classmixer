@@ -1,6 +1,6 @@
 import type { Classroom, Student } from './types';
 import { CATEGORY_CONFIG } from './constants';
-import { BALANCED_REMARK_CATEGORIES, isBalancedRemark, isCountedStudent } from './assignmentPolicy';
+import { BALANCED_REMARK_CATEGORIES, isBalancedRemark, isCountedStudent, originClassKey } from './assignmentPolicy';
 import { StudentCategory } from './types';
 import { lockedPlacementError } from './placements';
 
@@ -63,11 +63,23 @@ export function validateAssignment(students: Student[], classrooms: Classroom[],
   const levels = { A: [] as number[], B: [] as number[], C: [] as number[] };
   const remarkTotals: number[] = [];
   const remarkCategories = new Map(BALANCED_REMARK_CATEGORIES.map(category => [category, [] as number[]]));
+  const origins = new Map(students.filter(isCountedStudent).map(s => [originClassKey(s), `${s.currentGrade}학년 ${s.currentClass}반`]));
+  const originGenders = new Map<string, number[]>();
+  const originLevels = new Map<string, number[]>();
+  for (const origin of origins.keys()) {
+    for (const gender of ['M', 'F']) originGenders.set(origin + ':' + gender, []);
+    for (const level of ['A', 'B', 'C']) originLevels.set(origin + ':' + level, []);
+  }
   classrooms.forEach(cls => {
     const members = students.filter(s => s.assignedClassId === cls.id);
     const active = members.filter(isCountedStudent);
     remarkTotals.push(active.filter(isBalancedRemark).length);
     for (const category of BALANCED_REMARK_CATEGORIES) remarkCategories.get(category)!.push(active.filter(s => s.category === category).length);
+    for (const origin of origins.keys()) {
+      const membersFromOrigin = active.filter(s => originClassKey(s) === origin);
+      for (const gender of ['M', 'F']) originGenders.get(origin + ':' + gender)!.push(membersFromOrigin.filter(s => s.gender === gender).length);
+      for (const level of ['A', 'B', 'C']) originLevels.get(origin + ':' + level)!.push(membersFromOrigin.filter(s => s.level === level).length);
+    }
     const specialEd = active.filter(s => s.category === StudentCategory.SpecialEd).length;
     loads.push(active.length + specialEd * reduction);
     for (const gender of ['M', 'F'] as const) genders[gender].push(active.filter(s => s.gender === gender).length);
@@ -88,6 +100,10 @@ export function validateAssignment(students: Student[], classrooms: Classroom[],
   if (spread(remarkTotals) > 1) warnings.push('비고 균등 배분 대상 학생 수가 반별로 2명 이상 차이 납니다. 고정 배치·분리 조건을 확인하세요.');
   for (const [category, counts] of remarkCategories) {
     if (spread(counts) > 1) warnings.push(`${CATEGORY_CONFIG[category].label}: 반별 인원이 2명 이상 차이 납니다. 고정 배치·분리 조건을 확인하세요.`);
+  }
+  for (const [origin, label] of origins) {
+    for (const gender of ['M', 'F']) if (spread(originGenders.get(origin + ':' + gender)!) > 1) warnings.push(`${label} 출신 ${gender === 'M' ? '남학생' : '여학생'} 수가 진급반별로 2명 이상 차이 납니다.`);
+    for (const level of ['A', 'B', 'C']) if (spread(originLevels.get(origin + ':' + level)!) > 1) warnings.push(`${label} 출신 ${level}그룹 수가 진급반별로 2명 이상 차이 납니다.`);
   }
   if (Object.values(genders).some(values => spread(values) > 2)) warnings.push('학급별 같은 성별 인원 차이가 2명을 넘습니다.');
   if (Object.values(levels).some(values => spread(values) > 2)) warnings.push('학급별 같은 그룹 인원 차이가 2명을 넘습니다.');
