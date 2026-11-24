@@ -7,6 +7,7 @@ import { generateClassrooms, generateMockStudents } from './utils';
 import { parseAppFile } from './rosterFile';
 import { buildWorkSessionWorkbook } from './workSession';
 import { isCountedStudent } from './assignmentPolicy';
+import { isSupportQuotaCode, requireFeasibleSupportQuota, supportQuotaMessage, supportQuotaStatus } from './supportQuota';
 import { clearLegacyCredentials, validateAssignment } from './privacy';
 import { ClassColumn } from './components/ClassColumn';
 import { StudentCard } from './components/StudentCard';
@@ -36,6 +37,7 @@ const App: React.FC = () => {
   const downloadUrls = useRef(new Set<string>());
   const classrooms = useMemo(() => generateClassrooms(classCount), [classCount]);
   const validation = useMemo(() => validateAssignment(students, classrooms, reduction), [students, classrooms, reduction]);
+  const quota = useMemo(() => supportQuotaStatus(students, classrooms, reduction), [students, classrooms, reduction]);
   const activeStudent = students.find(s => s.id === activeId);
   const countedStudents = students.filter(isCountedStudent);
   const lockedCount = students.filter(s => s.placementLocked).length;
@@ -188,6 +190,8 @@ const App: React.FC = () => {
     if (!students.length) return;
     const pinnedError = lockedPlacementError(students, classrooms);
     if (pinnedError) { setStatus(pinnedError); return; }
+    try { requireFeasibleSupportQuota(students, classrooms, reduction); }
+    catch (error) { setStatus(error instanceof Error ? error.message : '0순위 반별 정원을 확인하세요. 기존 작업은 유지합니다.'); return; }
     cancelPending();
     setShowPriority(false);
     setShowAnalysis(false);
@@ -211,13 +215,18 @@ const App: React.FC = () => {
         worker.terminate();
         workerRef.current = null;
         setBusy(false);
-        const result = applyAssignmentResult(students, classrooms, event.data);
+        const payload = event.data as { failed?: unknown; quotaCode?: unknown } | null;
+        if (payload && typeof payload === 'object' && payload.failed && isSupportQuotaCode(payload.quotaCode)) {
+          setStatus(supportQuotaMessage(payload.quotaCode));
+          return;
+        }
+        const result = applyAssignmentResult(students, classrooms, event.data, reduction);
         if (!result) {
           setStatus('분반 결과 검증에 실패했습니다. 기존 명단을 유지합니다.');
           return;
         }
         setStudents(result);
-        setStatus('로컬 분반이 완료되었습니다. 검증 결과를 확인한 뒤 담당자가 최종 확정하세요.');
+        setStatus('로컬 분반이 완료되었습니다. 0순위 인원 조건을 충족했습니다. 나머지 검증 결과를 확인한 뒤 담당자가 최종 확정하세요.');
       };
       worker.onerror = event => {
         event.preventDefault();
@@ -323,6 +332,8 @@ const App: React.FC = () => {
         {students.length > 0 && <div className="rounded-xl border bg-white p-4 text-sm space-y-2">
           <p>재학생 {countedStudents.length}명 · 인원 제외 {students.length - countedStudents.length}명 · 전체 명단 {students.length}명</p>
           <p>재학생 배정 {countedStudents.filter(s => s.assignedClassId).length}명 · 미배정 {countedStudents.filter(s => !s.assignedClassId).length}명</p>
+          <p className={quota.satisfied ? 'text-emerald-800' : 'text-amber-900'}>0순위: 재학생 수 + 도움 학생 수 × 지원 감축 = 반별 {quota.minimum === quota.maximum ? quota.minimum : `${quota.minimum}~${quota.maximum}`}명. {quota.complete ? quota.satisfied ? '인원 조건 충족' : '인원 조건 미충족' : '배정 후 검증합니다.'}</p>
+          {quota.remainder > 0 && <p>정수 배분 나머지 {quota.remainder}명: {quota.remainder}개 반은 {quota.maximum}명, 나머지 반은 {quota.minimum}명으로 맞춥니다.</p>}
           <p>우선 배치 고정 {lockedCount}명 · 자동 분반은 고정 학생을 이동시키지 않습니다.</p>
           {validation.errors.map(error => <p key={error} className="text-amber-800">{error}</p>)}
           <p>검토할 배정 조건 {validation.warnings.length}개. 최종 결과는 담당자가 확인하세요.</p>
@@ -371,6 +382,7 @@ const App: React.FC = () => {
           <div className="flex justify-between items-center"><h2 id="save-title" className="text-xl font-bold">엑셀 저장·다운로드</h2>
             <button aria-label="저장·다운로드 닫기" onClick={() => { setShowSave(false); setSaveAcknowledged(false); }}><X /></button></div>
           <p className="text-sm">편성결과와 학생 {students.length}명의 명단·배정반·고정 상태·설정을 하나의 엑셀 파일로 저장합니다. 미배정 학생도 포함하며, 같은 파일을 다시 불러오면 이어서 작업할 수 있습니다.</p>
+          {!quota.satisfied && <p className="text-sm text-amber-900">현재 0순위 인원 조건을 충족하지 않아 검토 중인 초안으로 저장합니다. 최종 편성 전에 자동 분반과 인원 검증을 완료하세요.</p>}
           <p className="text-sm bg-amber-50 text-amber-900 p-3 rounded-lg">작업 파일은 암호화되지 않은 엑셀 파일이며 가림을 켜도 실명이 포함됩니다. 학교가 정한 안전한 위치에 보관하세요. 파일은 서버로 전송하지 않습니다.</p>
           <label className="flex gap-2 text-sm"><input type="checkbox" checked={saveAcknowledged} onChange={e => setSaveAcknowledged(e.target.checked)} />개인정보가 포함된 작업 파일을 안전하게 보관하겠습니다.</label>
           <button className="control bg-indigo-600 text-white" disabled={!saveAcknowledged || busy} onClick={saveWork}><Download size={16} /> 엑셀 파일 저장</button>
@@ -384,7 +396,7 @@ const App: React.FC = () => {
             <li>‘양식 받기’로 받은 양식에 학년, 학급, 번호를 각각 다른 열로 입력하고 이름, 성별, A/B/C 그룹을 채웁니다. 비고는 열 제목에 적힌 분류를 사용하세요. 작성한 엑셀(.xlsx) 또는 기존 CSV를 ‘파일 불러오기’로 선택합니다.</li>
             <li>진급 반 수와 지원 감축값을 정합니다. 지원 감축은 도움반 학생 1명당 추가로 고려하는 인원입니다.</li>
             <li>전출·유예·면제·유급은 인원 계산과 비고 균등 배분에서 제외합니다. 쌍둥이는 인원에는 포함하지만 비고 균등 배분에서는 제외합니다. 도움·학습·가정·관계·적응은 전체 수와 분류별 수가 반별로 고르게 배분되도록 계산합니다.</li>
-            <li>자동 분반 우선순위는 0) 지원 감축을 반영한 반별 인원 1) 비고 학생 균등 배분 2) 이전 학급별 남녀 수 3) 이전 학급별 A/B/C 수입니다. 앞선 조건이 같을 때 다음 기준을 적용하며 우선 배치 고정은 유지합니다.</li>
+            <li>0순위는 필수 정원입니다. 재학생 수에 도움 학생 수 × 지원 감축을 더한 인원을 모든 반에 동일하게 맞추며, 나눗셈 나머지가 있을 때만 1명 차이를 둡니다. 고정 배치 때문에 정원을 맞출 수 없으면 기존 작업을 유지하고 실패 이유를 표시합니다. 정원을 지킨 상태에서 1) 비고 2) 이전 학급별 남녀 3) 이전 학급별 A/B/C를 고르게 배분합니다.</li>
             <li>명단을 불러온 뒤 ‘우선 배치 · 고정’에서 먼저 배치할 학생의 반을 선택합니다. 기본 양식에는 분리그룹과 우선배치반 열을 넣지 않습니다.</li>
             <li>자동 분반은 설정창이나 CSV에서 우선 배치로 지정한 학생만 고정합니다. 나머지 학생은 고정 표시 없이 배정됩니다. 일반 카드 드래그는 고정하지 않습니다. 고정된 학생을 옮기려면 먼저 고정을 해제하세요.</li>
             <li>가림을 해제해 상세 검증과 반별 현황을 확인합니다. 카드를 드래그해 수동 조정할 수 있습니다.</li>

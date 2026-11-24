@@ -84,17 +84,18 @@ describe('fixed placements', () => {
     const second = autoAssignStudents(assigned, classrooms, 2);
     expect(second.slice(0, 8).map(s => s.assignedClassId)).toEqual(Array(8).fill('class-1'));
   });
-  it('never changes fixed students even when all students are fixed or conditions conflict', () => {
+  it('rejects conflicting fixed quotas without changing any fixed students', () => {
     const students = roster(6).map(s => ({ ...s, assignedClassId: 'class-1', placementLocked: true, separationGroup: 'T1' }));
-    const assigned = autoAssignStudents(students, classrooms);
-    expect(assigned).toEqual(students);
-    expect(validateAssignment(assigned, classrooms).warnings.some(w => w.includes('우선 배치끼리'))).toBe(true);
+    const original = structuredClone(students);
+    expect(() => autoAssignStudents(students, classrooms)).toThrow('0순위');
+    expect(students).toEqual(original);
+    expect(validateAssignment(students, classrooms).errors.some(w => w.includes('0순위'))).toBe(true);
   });
-  it('preserves excessive fixed load and warns instead of silently overriding it', () => {
+  it('refuses excessive fixed load instead of certifying an invalid assignment', () => {
     const students = roster(40).map((s, i) => i < 30 ? { ...s, assignedClassId: 'class-1', placementLocked: true } : s);
-    const assigned = autoAssignStudents(students, classrooms);
-    expect(assigned.filter(s => s.placementLocked && s.assignedClassId === 'class-1')).toHaveLength(30);
-    expect(validateAssignment(assigned, classrooms).warnings.some(w => w.includes('인원 차이'))).toBe(true);
+    const original = structuredClone(students);
+    expect(() => autoAssignStudents(students, classrooms)).toThrow('0순위');
+    expect(students).toEqual(original);
   });
   it('refuses fixed destinations that are missing rather than clearing them', () => {
     const invalid = [{ ...roster(1)[0], placementLocked: true, assignedClassId: 'class-5' }];

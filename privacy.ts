@@ -3,6 +3,7 @@ import { CATEGORY_CONFIG } from './constants';
 import { BALANCED_REMARK_CATEGORIES, isBalancedRemark, isCountedStudent, originClassKey } from './assignmentPolicy';
 import { StudentCategory } from './types';
 import { lockedPlacementError } from './placements';
+import { supportQuotaStatus } from './supportQuota';
 
 export const LEGACY_STORAGE_KEYS = ['gemini_api_key', 'gemini_model'] as const;
 
@@ -58,7 +59,8 @@ export function validateAssignment(students: Student[], classrooms: Classroom[],
   const invalid = students.filter(s => s.assignedClassId && !classIds.has(s.assignedClassId)).length;
   if (unassigned) errors.push(`미배정 학생 ${unassigned}명이 있습니다.`);
   if (invalid) errors.push(`존재하지 않는 반에 배정된 학생 ${invalid}명이 있습니다.`);
-  const loads: number[] = [];
+  const quota = supportQuotaStatus(students, classrooms, reduction);
+  if (quota.complete && !quota.satisfied) errors.push(`0순위 인원 조건 위반: 지원 감축 반영 인원을 반별 ${quota.minimum === quota.maximum ? quota.minimum : `${quota.minimum}~${quota.maximum}`}명으로 맞춰야 합니다. 현재 ${quota.rows.map(row => `${row.label} ${row.effectiveCount}명`).join(', ')}입니다.`);
   const genders = { M: [] as number[], F: [] as number[] };
   const levels = { A: [] as number[], B: [] as number[], C: [] as number[] };
   const remarkTotals: number[] = [];
@@ -80,8 +82,6 @@ export function validateAssignment(students: Student[], classrooms: Classroom[],
       for (const gender of ['M', 'F']) originGenders.get(origin + ':' + gender)!.push(membersFromOrigin.filter(s => s.gender === gender).length);
       for (const level of ['A', 'B', 'C']) originLevels.get(origin + ':' + level)!.push(membersFromOrigin.filter(s => s.level === level).length);
     }
-    const specialEd = active.filter(s => s.category === StudentCategory.SpecialEd).length;
-    loads.push(active.length + specialEd * reduction);
     for (const gender of ['M', 'F'] as const) genders[gender].push(active.filter(s => s.gender === gender).length);
     for (const level of ['A', 'B', 'C'] as const) levels[level].push(active.filter(s => s.level === level).length);
     const givenNames = active.map(s => s.name.length > 1 ? s.name.slice(1) : s.name);
@@ -96,7 +96,6 @@ export function validateAssignment(students: Student[], classrooms: Classroom[],
     }
   });
   const spread = (values: number[]) => values.length ? Math.max(...values) - Math.min(...values) : 0;
-  if (spread(loads) > 2) warnings.push('지원 감축을 반영한 학급별 인원 차이가 2명을 넘습니다.');
   if (spread(remarkTotals) > 1) warnings.push('비고 균등 배분 대상 학생 수가 반별로 2명 이상 차이 납니다. 고정 배치·분리 조건을 확인하세요.');
   for (const [category, counts] of remarkCategories) {
     if (spread(counts) > 1) warnings.push(`${CATEGORY_CONFIG[category].label}: 반별 인원이 2명 이상 차이 납니다. 고정 배치·분리 조건을 확인하세요.`);
