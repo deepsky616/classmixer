@@ -56,7 +56,7 @@ describe('screen disclosure', () => {
   it('omits detailed aggregates in masked columns', () => {
     const html = renderToStaticMarkup(<ClassColumn classroom={classes[0]} students={[student]} highlightDuplicates />);
     for (const forbidden of [student.name, '가정환경', '17-23', '이전 반별 현황', 'C그룹']) expect(html).not.toContain(forbidden);
-    expect(html).toContain('전체 1명');
+    expect(html).toContain('재학생 1명');
   });
   it('renders details only when explicitly unmasked', () => {
     expect(renderToStaticMarkup(<StudentCard student={student} privacyMode={false} />)).toContain(student.name);

@@ -6,6 +6,7 @@ import type { Student } from './types';
 import { generateClassrooms, generateMockStudents } from './utils';
 import { parseAppFile } from './rosterFile';
 import { buildWorkSessionWorkbook } from './workSession';
+import { isCountedStudent } from './assignmentPolicy';
 import { clearLegacyCredentials, validateAssignment } from './privacy';
 import { ClassColumn } from './components/ClassColumn';
 import { StudentCard } from './components/StudentCard';
@@ -36,6 +37,7 @@ const App: React.FC = () => {
   const classrooms = useMemo(() => generateClassrooms(classCount), [classCount]);
   const validation = useMemo(() => validateAssignment(students, classrooms, reduction), [students, classrooms, reduction]);
   const activeStudent = students.find(s => s.id === activeId);
+  const countedStudents = students.filter(isCountedStudent);
   const lockedCount = students.filter(s => s.placementLocked).length;
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 10 } }),
@@ -319,7 +321,8 @@ const App: React.FC = () => {
         </div>}
         <p role="status" className="text-sm text-slate-700 min-h-5">{status}</p>
         {students.length > 0 && <div className="rounded-xl border bg-white p-4 text-sm space-y-2">
-          <p>전체 {students.length}명 · 배정 {students.filter(s => s.assignedClassId).length}명 · 미배정 {students.filter(s => !s.assignedClassId).length}명</p>
+          <p>재학생 {countedStudents.length}명 · 인원 제외 {students.length - countedStudents.length}명 · 전체 명단 {students.length}명</p>
+          <p>재학생 배정 {countedStudents.filter(s => s.assignedClassId).length}명 · 미배정 {countedStudents.filter(s => !s.assignedClassId).length}명</p>
           <p>우선 배치 고정 {lockedCount}명 · 자동 분반은 고정 학생을 이동시키지 않습니다.</p>
           {validation.errors.map(error => <p key={error} className="text-amber-800">{error}</p>)}
           <p>검토할 배정 조건 {validation.warnings.length}개. 최종 결과는 담당자가 확인하세요.</p>
@@ -380,6 +383,7 @@ const App: React.FC = () => {
           <ol className="list-decimal pl-5 space-y-3">
             <li>‘양식 받기’로 받은 양식에 학년, 학급, 번호를 각각 다른 열로 입력하고 이름, 성별, A/B/C 그룹을 채웁니다. 비고는 열 제목에 적힌 분류를 사용하세요. 작성한 엑셀(.xlsx) 또는 기존 CSV를 ‘파일 불러오기’로 선택합니다.</li>
             <li>진급 반 수와 지원 감축값을 정합니다. 지원 감축은 도움반 학생 1명당 추가로 고려하는 인원입니다.</li>
+            <li>전출·유예·면제·유급은 인원 계산과 비고 균등 배분에서 제외합니다. 쌍둥이는 인원에는 포함하지만 비고 균등 배분에서는 제외합니다. 도움·학습·가정·관계·적응은 전체 수와 분류별 수가 반별로 고르게 배분되도록 계산합니다.</li>
             <li>명단을 불러온 뒤 ‘우선 배치 · 고정’에서 먼저 배치할 학생의 반을 선택합니다. 기본 양식에는 분리그룹과 우선배치반 열을 넣지 않습니다.</li>
             <li>자동 분반은 설정창이나 CSV에서 우선 배치로 지정한 학생만 고정합니다. 나머지 학생은 고정 표시 없이 배정됩니다. 일반 카드 드래그는 고정하지 않습니다. 고정된 학생을 옮기려면 먼저 고정을 해제하세요.</li>
             <li>가림을 해제해 상세 검증과 반별 현황을 확인합니다. 카드를 드래그해 수동 조정할 수 있습니다.</li>

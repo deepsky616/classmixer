@@ -1,4 +1,5 @@
 import type { Classroom, Student } from './types';
+import { isCountedStudent } from './assignmentPolicy';
 
 export interface AssignmentTask {
   students: Student[];
@@ -20,6 +21,12 @@ export function prepareAssignmentTask(students: Student[], classrooms: Classroom
     if (!map.has(value)) map.set(value, prefix + map.size);
     return map.get(value)!;
   };
+  // Excluded records must not change the counted students' token ordering.
+  for (const student of students.filter(isCountedStudent)) {
+    token(names, student.name.length > 1 ? student.name.slice(1) : student.name, 'name-');
+    token(origins, student.currentClass, 'origin-');
+    if (student.separationGroup) token(groups, student.separationGroup, 'group-');
+  }
   return {
     students: students.map((student, index) => {
       const givenName = student.name.length > 1 ? student.name.slice(1) : student.name;
