@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Student, StudentCategory } from '../types';
 import { Users, User } from 'lucide-react';
 import { CATEGORY_CONFIG, EXCLUDED_CATEGORIES } from '../constants';
+import { isBalancedRemark, originClassKey } from '../assignmentPolicy';
 
 interface Props {
   students: Student[];
@@ -27,15 +28,17 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
     };
 
     // Origin Class Analysis
-    const originClasses = [...new Set(students.map(s => s.currentClass))].sort((a: string, b: string) => a.localeCompare(b, undefined, {numeric: true}));
+    const originClasses = [...new Map(students.map(s => [originClassKey(s), s])).entries()].sort(([a], [b]) => a.localeCompare(b, undefined, {numeric: true}));
+    const multipleGrades = new Set(students.map(s => s.currentGrade)).size > 1;
     
-    const originStats = originClasses.map(cls => {
-        const classStudents = students.filter(s => s.currentClass === cls);
+    const originStats = originClasses.map(([cls, sample]) => {
+        const classStudents = students.filter(s => originClassKey(s) === cls);
         const classActive = classStudents.filter(s => !EXCLUDED_CATEGORIES.includes(s.category));
         const classExcluded = classStudents.filter(s => EXCLUDED_CATEGORIES.includes(s.category));
 
         return {
             id: cls,
+            label: multipleGrades ? `${sample.currentGrade}학년 ${sample.currentClass}반` : `${sample.currentClass}반`,
             activeTotal: classActive.length,
             excludedTotal: classExcluded.length,
             activeMale: classActive.filter(s => s.gender === 'M').length,
@@ -59,6 +62,7 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
       male: active.filter(s => s.gender === 'M').length,
       female: active.filter(s => s.gender === 'F').length,
       excludedCount: excluded.length,
+      remarkCount: active.filter(isBalancedRemark).length,
       categories: counts,
       levels,
       originStats
@@ -78,7 +82,7 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
   const excludedMaleCount = students.filter(s => EXCLUDED_CATEGORIES.includes(s.category) && s.gender === 'M').length;
   const excludedFemaleCount = students.filter(s => EXCLUDED_CATEGORIES.includes(s.category) && s.gender === 'F').length;
 
-  if (privacyMode) return <div className="bg-slate-50 rounded-lg p-3 text-sm text-center">전체 {students.length}명</div>;
+  if (privacyMode) return <div className="bg-slate-50 rounded-lg p-3 text-sm text-center">재학생 {stats.total}명</div>;
 
   return (
     <div className="bg-gray-50 p-2.5 rounded-lg text-sm border border-gray-100 mb-2 space-y-2">
@@ -86,11 +90,11 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
       <div className="grid grid-cols-3 gap-1.5 text-center">
         <div className="bg-white p-1 rounded border border-gray-200 shadow-sm flex flex-col justify-center">
             <div className="text-[10px] text-gray-500 flex items-center justify-center gap-1">
-                <Users size={10} /> 유효총학생수
+                <Users size={10} /> 편성 기준 인원
             </div>
             <div className="font-bold text-gray-800 text-sm">
                 {stats.effectiveTotal}
-                <span className="text-gray-400 text-[10px] font-normal ml-0.5">(실 {stats.total}{stats.excludedCount > 0 ? `/${stats.excludedCount}` : ''})</span>
+                <span className="text-gray-500 text-[10px] font-normal ml-0.5">(재학생 {stats.total}명)</span>
             </div>
         </div>
         <div className="bg-blue-50 p-1 rounded border border-blue-100 flex flex-col justify-center">
@@ -109,6 +113,7 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
         </div>
       </div>
 
+      <p className="text-xs text-slate-600 text-center">인원 제외 {stats.excludedCount}명 · 비고 배분 대상 {stats.remarkCount}명</p>
       {/* Level Counts */}
       <div className="grid grid-cols-3 gap-1.5">
           <div className="bg-emerald-50 p-1 rounded border border-emerald-100 flex items-center justify-center gap-1" title="A그룹 (상)">
@@ -157,7 +162,7 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
                 {stats.originStats.map(os => (
                     <div key={os.id} className="flex justify-between items-center text-[10px] bg-white px-1.5 py-0.5 rounded border border-gray-100">
                         <div className="flex items-center gap-1.5">
-                            <span className="font-medium text-gray-600 w-6">{os.id}반</span>
+                            <span className="font-medium text-gray-600 min-w-6 whitespace-nowrap">{os.label}</span>
                             <span className="text-gray-800">
                                 {os.activeTotal}<span className="text-gray-400 text-[9px]">{os.excludedTotal > 0 ? `(${os.excludedTotal})` : ''}</span>
                             </span>

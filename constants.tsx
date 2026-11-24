@@ -2,12 +2,7 @@ import { StudentCategory } from './types';
 import { User, Users, BookOpen, UserMinus, Home, HeartHandshake, Sprout, Heart, Clock, FileX, RotateCcw } from 'lucide-react';
 import React from 'react';
 
-export const EXCLUDED_CATEGORIES = [
-  StudentCategory.TransferOut,
-  StudentCategory.Deferral,
-  StudentCategory.Exemption,
-  StudentCategory.Retention
-];
+export { EXCLUDED_CATEGORIES } from './assignmentPolicy';
 
 export const CATEGORY_CONFIG: Record<StudentCategory, { label: string; color: string; icon: React.ReactNode }> = {
   [StudentCategory.Normal]: { 
