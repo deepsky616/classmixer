@@ -122,7 +122,7 @@ export async function parseAppFile(file: File): Promise<AppFile> {
 
 export async function parseRosterFile(file: File): Promise<Student[]> {
   const parsed = await parseAppFile(file);
-  if (parsed.kind === 'session') throw new Error('작업 저장 파일은 작업 불러오기로 선택하세요.');
+  if (parsed.kind === 'session') throw new Error('저장한 엑셀 파일은 파일 불러오기로 선택하세요.');
   return parsed.students;
 }
 

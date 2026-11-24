@@ -14,7 +14,7 @@ const session = (): WorkSession => ({ students: [
   { ...student(1), assignedClassId: 'class-2', placementLocked: false, category: StudentCategory.SpecialEd },
   { ...student(2), category: StudentCategory.TransferOut },
 ], classCount: 5, reduction: 4, highlightDuplicates: false, privacyMode: false });
-const asFile = (bytes: Uint8Array) => new File([new Uint8Array(bytes).buffer], '반편성_작업저장.xlsx');
+const asFile = (bytes: Uint8Array) => new File([new Uint8Array(bytes).buffer], '반편성_저장.xlsx');
 const normalize = (value: WorkSession) => ({ ...value, students: value.students.map(s => ({ ...s, placementLocked: !!s.placementLocked })) });
 
 describe('Excel work session round trip', () => {
@@ -45,10 +45,37 @@ describe('Excel work session round trip', () => {
     const zip = unzipSync(bytes);
     expect(Object.keys(zip).some(name => /external|vba|macro/i.test(name))).toBe(false);
     expect(strFromU8(zip['xl/_rels/workbook.xml.rels'])).not.toContain('TargetMode="External"');
-    expect(strFromU8(zip['xl/worksheets/sheet1.xml'])).toContain('&amp;');
+    expect(strFromU8(zip['xl/worksheets/sheet2.xml'])).toContain('&amp;');
     const sheets = await readWorkbook(Buffer.from(bytes));
-    expect(sheets.map(sheet => sheet.sheet)).toEqual(['학생명단', '배정상태', '작업설정']);
-    expect(sheets[0].data[1][3]).toBe(original.students[0].name);
+    expect(sheets.map(sheet => sheet.sheet)).toEqual(['편성결과', '학생명단', '배정상태', '작업설정']);
+    expect(sheets[1].data[1][3]).toBe(original.students[0].name);
+  });
+  it('includes readable class results, current origins, numbering and pin status in the same workbook', async () => {
+    const original = session();
+    const sheets = await readWorkbook(Buffer.from(buildWorkSessionWorkbook(original)));
+    expect(sheets[0].data).toEqual([
+      ['진급학년', '진급반', '진급번호', '이름', '현재학년', '현재학급', '현재번호', '우선배치고정'],
+      [4, '나반', 1, original.students[1].name, 3, '1', 2, '꺼짐'],
+      [4, '마반', 1, original.students[0].name, 3, '1', 1, '켜짐'],
+      [4, '미배정', null, original.students[2].name, 3, '1', 3, '꺼짐'],
+    ]);
+  });
+  it('continues to import earlier three-sheet work files', async () => {
+    const original = session();
+    const zip = unzipSync(buildWorkSessionWorkbook(original));
+    delete zip['xl/worksheets/sheet1.xml'];
+    zip['xl/workbook.xml'] = strToU8(strFromU8(zip['xl/workbook.xml']).replace(/<sheet name="편성결과"[^>]*\/>/, ''));
+    zip['xl/_rels/workbook.xml.rels'] = strToU8(strFromU8(zip['xl/_rels/workbook.xml.rels']).replace(/<Relationship Id="rId1"[^>]*\/>/, ''));
+    zip['[Content_Types].xml'] = strToU8(strFromU8(zip['[Content_Types].xml']).replace(/<Override PartName="\/xl\/worksheets\/sheet1.xml"[^>]*\/>/, ''));
+    zip['xl/worksheets/sheet4.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet4.xml']).replace('<c r="B3"><v>2</v></c>', '<c r="B3"><v>1</v></c>'));
+    const parsed = await parseAppFile(asFile(zipSync(zip)));
+    if (parsed.kind !== 'session') throw new Error('not a session');
+    expect(normalize(parsed.session)).toEqual(normalize(original));
+  });
+  it('rejects inconsistent result and restoration sheets instead of silently ignoring edits', async () => {
+    const sheets = await readWorkbook(Buffer.from(buildWorkSessionWorkbook(session())));
+    sheets[0].data[1][1] = '가반';
+    expect(() => parseWorkSession(sheets)).toThrow('편성결과와 복원 정보');
   });
   it('can save and resume a completely unassigned draft', async () => {
     const draft = { ...session(), students: [student(0), student(1)] };
@@ -100,7 +127,7 @@ describe('work session validation', () => {
   });
   it('rejects formulas even when their cached values look valid', async () => {
     const zip = unzipSync(buildWorkSessionWorkbook(session()));
-    zip['xl/worksheets/sheet1.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet1.xml']).replace('<c r="A2"><v>3</v></c>', '<c r="A2"><f>1+2</f><v>3</v></c>'));
+    zip['xl/worksheets/sheet2.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet2.xml']).replace('<c r="A2"><v>3</v></c>', '<c r="A2"><f>1+2</f><v>3</v></c>'));
     await expect(parseAppFile(asFile(zipSync(zip)))).rejects.toThrow('수식');
   });
   it('does not generate an unrestorable file for invalid state', () => {
