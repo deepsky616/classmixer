@@ -164,10 +164,17 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
     remainingSupport = nextSupport;
   }
 
+  const swapFitsQuota = (stateA: Bucket, stateB: Bucket, a: Student, b: Student): boolean => {
+    const difference = loadOf(b) - loadOf(a);
+    const nextA = stateA.load + difference;
+    const nextB = stateB.load - difference;
+    return nextA >= quota.minimum && nextA <= quota.maximum && nextB >= quota.minimum && nextB <= quota.maximum;
+  };
+
   const trySwap = (a: Student, b: Student): boolean => {
-    if (a.placementLocked || b.placementLocked || a.assignedClassId === b.assignedClassId ||
-        (a.category === StudentCategory.SpecialEd) !== (b.category === StudentCategory.SpecialEd)) return false;
+    if (a.placementLocked || b.placementLocked || a.assignedClassId === b.assignedClassId) return false;
     const stateA = states.get(a.assignedClassId!)!, stateB = states.get(b.assignedClassId!)!;
+    if (!swapFitsQuota(stateA, stateB, a, b)) return false;
     const removeDelta = sum(delta(stateA, a, -1), delta(stateB, b, -1));
     add(stateA, a, -1); add(stateB, b, -1);
     const improve = safe(stateA, b) && safe(stateB, a) &&
@@ -184,7 +191,7 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
     squareDelta(count(a, from), -1) + squareDelta(count(a, to), 1) +
     squareDelta(count(b, to), -1) + squareDelta(count(b, from), 1);
   // Search across class boundaries for remark and origin-specific swaps rather
-  // than only nearby input rows. Equally weighted students preserve class load.
+  // than only nearby input rows. Both classes must still meet their quota.
   const improveDistributions = (): boolean => {
     let swaps = 0;
     for (let i = 0; i < classrooms.length; i++) {
@@ -200,7 +207,7 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
           const left = ordered.filter(s => s.assignedClassId === classrooms[i].id);
           const right = ordered.filter(s => s.assignedClassId === classrooms[j].id);
           search: for (const a of left) for (const b of right) {
-            if ((a.category === StudentCategory.SpecialEd) !== (b.category === StudentCategory.SpecialEd)) continue;
+            if (!swapFitsQuota(source, target, a, b)) continue;
             const change = Number(isRemark(b)) - Number(isRemark(a));
             const totalDelta = squareDelta(source.remarkTotal, change) + squareDelta(target.remarkTotal, -change);
             if (totalDelta > 0) continue;
