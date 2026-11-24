@@ -57,7 +57,10 @@ export function validateAssignment(students: Student[], classrooms: Classroom[],
   if (ids.size !== students.length) errors.push('중복 학생 ID가 있습니다. 명단을 다시 불러오세요.');
   const unassigned = students.filter(s => !s.assignedClassId).length;
   const invalid = students.filter(s => s.assignedClassId && !classIds.has(s.assignedClassId)).length;
-  if (unassigned) errors.push(`미배정 학생 ${unassigned}명이 있습니다.`);
+  if (unassigned) {
+    const countedUnassigned = students.filter(s => !s.assignedClassId && isCountedStudent(s)).length;
+    errors.push(`미배정 명단 ${unassigned}명(재학생 ${countedUnassigned}명 · 인원 제외 ${unassigned - countedUnassigned}명)이 있습니다.`);
+  }
   if (invalid) errors.push(`존재하지 않는 반에 배정된 학생 ${invalid}명이 있습니다.`);
   const quota = supportQuotaStatus(students, classrooms, reduction);
   if (quota.complete && !quota.satisfied) errors.push(`0순위 인원 조건 위반: 지원 감축 반영 인원을 반별 ${quota.minimum === quota.maximum ? quota.minimum : `${quota.minimum}~${quota.maximum}`}명으로 맞춰야 합니다. 현재 ${quota.rows.map(row => `${row.label} ${row.effectiveCount}명`).join(', ')}입니다.`);

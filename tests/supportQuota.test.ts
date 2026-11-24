@@ -103,6 +103,12 @@ describe('mandatory priority-zero support quota', () => {
     expect(validateAssignment(students, classes).errors.some(error => error.startsWith('0순위'))).toBe(true);
     expect(supportQuotaStatus(students, classes, 2).satisfied).toBe(false);
   });
+  it('distinguishes unassigned counted students from excluded roster records in diagnostics', () => {
+    const students = roster(5).map((s, i) => ({ ...s, category: [StudentCategory.Normal, StudentCategory.TransferOut, StudentCategory.Deferral, StudentCategory.Exemption, StudentCategory.Retention][i] }));
+    const errors = validateAssignment(students, generateClassrooms(2)).errors;
+    expect(errors).toContain('미배정 명단 5명(재학생 1명 · 인원 제외 4명)이 있습니다.');
+    expect(errors.some(error => error.includes('미배정 학생 5명'))).toBe(false);
+  });
   it('matches independently enumerated feasible quotas on small rosters and always constructs a valid result', () => {
     let checked = 0;
     for (let size = 0; size <= 9; size++) for (let supports = 0; supports <= size; supports++) {
