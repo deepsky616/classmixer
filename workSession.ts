@@ -1,0 +1,118 @@
+import { strToU8, zipSync } from 'fflate';
+import { MAX_FILE_BYTES, MAX_STUDENTS, STUDENT_CSV_HEADER, parseStudentCSV } from './csv';
+import { StudentCategory, type Student } from './types';
+
+export interface WorkSession {
+  students: Student[];
+  classCount: number;
+  reduction: number;
+  highlightDuplicates: boolean;
+  privacyMode: boolean;
+}
+export interface WorkbookSheet { sheet: string; data: unknown[][] }
+export const SESSION_SHEETS = ['학생명단', '배정상태', '작업설정'];
+const STATE_HEADER = ['학년', '학급', '번호', '학생코드', '진급반', '우선배치고정', '분리그룹'];
+const SETTING_NAMES = ['파일형식', '버전', '진급반수', '지원감축', '동명이인강조', '개인정보가림'];
+const FORMAT = 'ClassMixer 작업저장';
+const categoryNames: Record<StudentCategory, string> = {
+  NORMAL: '', TWIN: '쌍둥이', LEARNING_DIFF: '학습', SPECIAL_ED: '도움', TRANSFER_OUT: '전출',
+  DEFERRAL: '유예', EXEMPTION: '면제', RETENTION: '유급', FAMILY_ENV: '가정', PEER_REL: '관계', ADAPTABILITY: '적응',
+};
+const fail = (message = '작업 파일의 구성이나 데이터가 올바르지 않습니다. 작업 저장으로 받은 파일을 선택하세요.'): never => { throw new Error(message); };
+const cell = (value: unknown): string => {
+  if (value === null || value === undefined) return '';
+  if (!['string', 'number', 'boolean'].includes(typeof value) || (typeof value === 'number' && !Number.isFinite(value))) return fail();
+  return String(value).trim();
+};
+const csvRow = (row: unknown[]) => row.map(value => '"' + cell(value).replace(/"/g, '""') + '"').join(',');
+const rowsOf = (data: unknown[][], width: number) => data.filter(row => row.some(value => cell(value) !== '')).map(row => {
+  if (row.slice(width).some(value => cell(value) !== '')) return fail();
+  return Array.from({ length: width }, (_, i) => cell(row[i]));
+});
+const same = (a: string[], b: string[]) => a.length === b.length && a.every((value, i) => value === b[i]);
+const integer = (value: string, min: number, max: number) => {
+  if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max) return fail('작업 파일의 반 수·감축값 또는 배정반을 확인하세요.');
+  return Number(value);
+};
+const toggle = (value: string): boolean => value === '켜짐' ? true : value === '꺼짐' ? false : fail('작업 파일의 가림·강조·고정 설정을 확인하세요.');
+
+export function isWorkSession(sheets: WorkbookSheet[]): boolean {
+  return sheets.some(({ sheet }) => sheet === '배정상태' || sheet === '작업설정');
+}
+
+export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
+  if (!same(sheets.map(({ sheet }) => sheet), SESSION_SHEETS)) return fail();
+  const settings = rowsOf(sheets[2].data, 2);
+  if (settings.length !== SETTING_NAMES.length + 1 || !same(settings[0], ['항목', '값']) ||
+      !same(settings.slice(1).map(row => row[0]), SETTING_NAMES) || settings[1][1] !== FORMAT) return fail();
+  if (settings[2][1] !== '1') return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
+  const classCount = integer(settings[3][1], 2, 30);
+  const reduction = integer(settings[4][1], 0, 10);
+  const highlightDuplicates = toggle(settings[5][1]);
+  const privacyMode = toggle(settings[6][1]);
+  const roster = rowsOf(sheets[0].data, 7);
+  if (!roster.length || !same(roster[0], STUDENT_CSV_HEADER)) return fail();
+  const students = parseStudentCSV(roster.map(csvRow).join('\r\n'));
+  const states = rowsOf(sheets[1].data, 7);
+  if (!states.length || !same(states[0], STATE_HEADER) || states.length !== students.length + 1) return fail('명단과 배정상태의 학생 수가 다릅니다.');
+  const byPosition = new Map(students.map(student => [`${student.currentGrade}:${student.currentClass}:${student.currentNumber}`, student]));
+  const ids = new Set<string>();
+  const positions = new Set<string>();
+  for (const row of states.slice(1)) {
+    const key = `${integer(row[0], 1, 12)}:${integer(row[1], 1, 99)}:${integer(row[2], 1, 999)}`;
+    const student = byPosition.get(key);
+    if (!student || positions.has(key) || !/^[A-Za-z0-9_-]{1,80}$/.test(row[3]) || ids.has(row[3])) return fail('학생코드 또는 학년·학급·번호가 중복되거나 명단과 다릅니다.');
+    const assignedClassId = row[4] === '' ? null : 'class-' + integer(row[4], 1, classCount);
+    const placementLocked = toggle(row[5]);
+    if (placementLocked && !assignedClassId) return fail('우선 배치 고정 학생의 진급반이 비어 있습니다.');
+    if (row[6] && !/^[A-Za-z0-9_-]{1,32}$/.test(row[6])) return fail('작업 파일의 분리그룹 코드를 확인하세요.');
+    Object.assign(student, { id: row[3], assignedClassId, placementLocked });
+    if (row[6]) student.separationGroup = row[6];
+    ids.add(row[3]); positions.add(key);
+  }
+  return { students, classCount, reduction, highlightDuplicates, privacyMode };
+}
+
+export function sessionSheets(session: WorkSession): WorkbookSheet[] {
+  if (!session.students.length || session.students.length > MAX_STUDENTS) return fail('저장할 학생 명단이 없거나 3,000명을 초과했습니다.');
+  const onOff = (value: boolean) => value ? '켜짐' : '꺼짐';
+  const sheets: WorkbookSheet[] = [
+    { sheet: '학생명단', data: [STUDENT_CSV_HEADER, ...session.students.map(s => [s.currentGrade, s.currentClass, s.currentNumber, s.name, s.gender === 'M' ? '남' : '여', s.level, categoryNames[s.category]])] },
+    { sheet: '배정상태', data: [STATE_HEADER, ...session.students.map(s => [s.currentGrade, s.currentClass, s.currentNumber, s.id, s.assignedClassId === null ? '' : /^class-(\d+)$/.exec(s.assignedClassId)?.[1] ?? fail(), onOff(!!s.placementLocked), s.separationGroup ?? ''])] },
+    { sheet: '작업설정', data: [['항목', '값'], ['파일형식', FORMAT], ['버전', 1], ['진급반수', session.classCount], ['지원감축', session.reduction], ['동명이인강조', onOff(session.highlightDuplicates)], ['개인정보가림', onOff(session.privacyMode)]] },
+  ];
+  // Never offer a download that cannot be restored by the same schema.
+  parseWorkSession(sheets);
+  return sheets;
+}
+
+// A small local OOXML writer for our fixed three-sheet schema. Strings are always
+// inline text, never formulas, links, macros, external relationships, or HTML.
+export function buildWorkSessionWorkbook(session: WorkSession): Uint8Array {
+  const sheets = sessionSheets(session);
+  const xml = (value: unknown) => {
+    const text = String(value);
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\ud800-\udfff]/u.test(text)) return fail('엑셀에 저장할 수 없는 문자가 있습니다. 명단을 확인하세요.');
+    return text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!);
+  };
+  const declaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const relns = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const files: Record<string, Uint8Array> = {};
+  const put = (path: string, content: string) => { files[path] = strToU8(declaration + content); };
+  put('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '</Types>');
+  put('_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relns}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  put('xl/workbook.xml', `<workbook xmlns="${ns}" xmlns:r="${relns}"><sheets>` + sheets.map((s, i) => `<sheet name="${xml(s.sheet)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets></workbook>');
+  put('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${relns}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + '</Relationships>');
+  const widths = [[8, 8, 8, 18, 16, 16, 56], [8, 8, 8, 40, 12, 18, 18], [22, 30]];
+  sheets.forEach((s, i) => {
+    const rows = s.data.map((row, r) => `<row r="${r + 1}">` + row.map((value, c) => {
+      const ref = String.fromCharCode(65 + c) + (r + 1);
+      return typeof value === 'number' ? `<c r="${ref}"><v>${value}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xml(value ?? '')}</t></is></c>`;
+    }).join('') + '</row>').join('');
+    put(`xl/worksheets/sheet${i + 1}.xml`, `<worksheet xmlns="${ns}"><cols>` + widths[i].map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join('') + `</cols><sheetData>${rows}</sheetData></worksheet>`);
+  });
+  const bytes = zipSync(files, { level: 6 });
+  if (bytes.byteLength > MAX_FILE_BYTES) return fail('저장 파일이 2MB를 초과했습니다. 명단 크기를 확인하세요.');
+  return bytes;
+}

@@ -35,8 +35,8 @@ export const generateMockStudents = (count: number): Student[] => {
       level: Math.random() > 0.60 ? 'A' : Math.random() > 0.30 ? 'B' : 'C',
       category: category,
       currentGrade: 3, // Mock Grade
-      currentClass: `${Math.floor(Math.random() * 4) + 1}`, // Random current class 1-4
-      currentNumber: Math.floor(Math.random() * 30) + 1,
+      currentClass: String(i % 4 + 1),
+      currentNumber: Math.floor(i / 4) + 1,
       assignedClassId: null,
     });
   }
