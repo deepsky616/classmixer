@@ -28,8 +28,8 @@ export function ClassBoardNavigation({ boardRef, rowRef, classrooms }: Props) {
     const { maximum, positions } = measureBoard(board, row);
     const left = board.scrollLeft;
     const overflow = maximum > tolerance;
-    const atStart = left <= tolerance;
-    const atEnd = left >= maximum - tolerance;
+    const atStart = !positions.some(position => position < left - tolerance);
+    const atEnd = !positions.some(position => position > left + tolerance);
     setView(previous => {
       // Several columns can share the rightmost offset on a wide screen.
       // Keep the one chosen in the list while it remains at its target.
