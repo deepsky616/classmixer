@@ -10,6 +10,7 @@ import { isCountedStudent } from './assignmentPolicy';
 import { isSupportQuotaCode, requireFeasibleSupportQuota, supportQuotaMessage, supportQuotaStatus } from './supportQuota';
 import { clearLegacyCredentials, validateAssignment } from './privacy';
 import { ClassColumn } from './components/ClassColumn';
+import { ClassBoardNavigation } from './components/ClassBoardNavigation';
 import { StudentCard } from './components/StudentCard';
 import { applyAssignmentResult, prepareAssignmentTask } from './assignmentProtocol';
 import { installPrivacyGuard } from './privacyGuard';
@@ -32,10 +33,13 @@ const App: React.FC = () => {
   const [showSave, setShowSave] = useState(false);
   const [saveAcknowledged, setSaveAcknowledged] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const boardRef = useRef<HTMLElement>(null);
+  const classRowRef = useRef<HTMLDivElement>(null);
   const revision = useRef(0);
   const workerRef = useRef<Worker | null>(null);
   const downloadUrls = useRef(new Set<string>());
   const classrooms = useMemo(() => generateClassrooms(classCount), [classCount]);
+  const unassignedClassroom = { id: 'unassigned', name: '미배정 학생' };
   const validation = useMemo(() => validateAssignment(students, classrooms, reduction), [students, classrooms, reduction]);
   const quota = useMemo(() => supportQuotaStatus(students, classrooms, reduction), [students, classrooms, reduction]);
   const activeStudent = students.find(s => s.id === activeId);
@@ -347,7 +351,7 @@ const App: React.FC = () => {
         </div>}
       </section>
 
-      <main className="flex-1 overflow-x-auto p-4 student-board">
+      <main id="class-board" ref={boardRef} className="flex-1 overflow-x-auto p-4 student-board">
         {!students.length ? <div className="max-w-2xl mx-auto my-12 bg-white border rounded-2xl p-8 space-y-4">
           <h2 className="text-xl font-bold">학생 명단을 기기 안에서 처리하세요</h2>
           <p>양식에 맞춘 엑셀(.xlsx) 또는 CSV를 불러온 뒤 자동 분반을 실행하세요. API 키와 인터넷을 통한 AI 요청이 필요하지 않습니다.</p>
@@ -356,8 +360,8 @@ const App: React.FC = () => {
           <p className="text-sm text-slate-600">인터넷을 끊고 사용하려면 로컬 실행 배포본을 이용하세요. 웹페이지를 처음 여는 과정에는 호스팅 접속 기록이 남을 수 있습니다.</p>
         </div> :
           <DndContext sensors={sensors} onDragStart={e => !busy && setActiveId(String(e.active.id))} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
-            <div className="flex gap-5 min-w-max justify-center" aria-busy={busy}>
-              <ClassColumn classroom={{ id: 'unassigned', name: '미배정 학생' }}
+            <div ref={classRowRef} className="flex gap-5 min-w-max justify-center" aria-busy={busy}>
+              <ClassColumn classroom={unassignedClassroom}
                 students={students.filter(s => !s.assignedClassId)} privacyMode={privacyMode}
                 disabled={busy} onUnlock={unlockPlacement}
                 highlightDuplicates={highlightDuplicates && !privacyMode} specialEdReduction={reduction} />
@@ -369,6 +373,7 @@ const App: React.FC = () => {
             <DragOverlay>{activeStudent && <StudentCard student={activeStudent} privacyMode={privacyMode} />}</DragOverlay>
           </DndContext>}
       </main>
+      {students.length > 0 && <ClassBoardNavigation boardRef={boardRef} rowRef={classRowRef} classrooms={[unassignedClassroom, ...classrooms]} />}
       <p className="print-notice p-8">학생 정보 보호를 위해 작업 화면은 인쇄하지 않습니다. 담당자 검토 후 저장한 엑셀의 개인정보를 안전하게 관리하세요.</p>
 
       {showPriority && <PriorityPlacementDialog students={students} classrooms={classrooms} privacyMode={privacyMode}
