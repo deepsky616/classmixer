@@ -8,6 +8,12 @@ export const BALANCED_REMARK_CATEGORIES: StudentCategory[] = [
   StudentCategory.SpecialEd, StudentCategory.LearningDiff, StudentCategory.FamilyEnv,
   StudentCategory.PeerRel, StudentCategory.Adaptability,
 ];
-export const isCountedStudent = (student: Student): boolean => !EXCLUDED_CATEGORIES.includes(student.category);
-export const isBalancedRemark = (student: Student): boolean => BALANCED_REMARK_CATEGORIES.includes(student.category);
+export const hasCategory = (student: Student, category: StudentCategory): boolean =>
+  student.category === category || (student.additionalCategories?.includes(category) ?? false);
+export const studentCategories = (student: Student): StudentCategory[] =>
+  [student.category, ...(student.additionalCategories ?? [])];
+export const isCountedStudent = (student: Student): boolean =>
+  !EXCLUDED_CATEGORIES.some(category => hasCategory(student, category));
+export const isBalancedRemark = (student: Student): boolean =>
+  isCountedStudent(student) && BALANCED_REMARK_CATEGORIES.some(category => hasCategory(student, category));
 export const originClassKey = (student: Pick<Student, 'currentGrade' | 'currentClass'>): string => `${student.currentGrade}:${student.currentClass}`;

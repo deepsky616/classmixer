@@ -1,10 +1,10 @@
 import { Student, Classroom, StudentCategory, Gender, AcademicLevel } from './types';
 import { v4 as uuidv4 } from 'uuid';
 import { KOREAN_CLASS_LABELS } from './constants';
-import { isCountedStudent as isActive, isBalancedRemark as isRemark, originClassKey } from './assignmentPolicy';
+import { BALANCED_REMARK_CATEGORIES, hasCategory, isCountedStudent as isActive, originClassKey } from './assignmentPolicy';
 export { parseCSV } from './csv';
 import { lockedPlacementError } from './placements';
-import { requireFeasibleSupportQuota, remainingSupportCapacity, supportQuotaStatus, SupportQuotaError } from './supportQuota';
+import { normalizedReduction, requireFeasibleSupportQuota, remainingSupportCapacity, supportQuotaStatus, SupportQuotaError } from './supportQuota';
 
 // --- Mock Data Generator ---
 
@@ -88,13 +88,19 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
   if (!classrooms.length) return students.map(s => ({ ...s, assignedClassId: null }));
   if (new Set(students.map(s => s.id)).size !== students.length) throw new Error('Duplicate student IDs');
   if (new Set(classrooms.map(c => c.id)).size !== classrooms.length) throw new Error('Duplicate class IDs');
-  const reduction = Math.max(0, Math.min(10, Math.floor(specialEdReduction) || 0));
+  const reduction = normalizedReduction(specialEdReduction);
   const result = students.map(s => ({ ...s, assignedClassId: s.placementLocked ? s.assignedClassId : null }));
   const active = result.filter(isActive);
+  const balancedRemarks = new Map(active.map(student => [
+    student.id, BALANCED_REMARK_CATEGORIES.filter(category => hasCategory(student, category)),
+  ]));
+  const remarksOf = (student: Student) => balancedRemarks.get(student.id)!;
+  const isRemark = (student: Student) => remarksOf(student).length > 0;
+  const isSupport = (student: Student) => hasCategory(student, StudentCategory.SpecialEd);
   const quota = requireFeasibleSupportQuota(result, classrooms, reduction);
   const states = new Map(classrooms.map(c => [c.id, bucket()]));
   const weights = ASSIGNMENT_WEIGHTS;
-  const loadOf = (s: Student) => isActive(s) ? 1 + (s.category === StudentCategory.SpecialEd ? reduction : 0) : 0;
+  const loadOf = (s: Student) => 1 + (isSupport(s) ? reduction : 0);
   type Score = [number, number, number, number, number, number];
   const zero: Score = [0, 0, 0, 0, 0, 0];
   const sum = (...scores: Score[]): Score => scores.reduce<Score>((a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3], a[4] + b[4], a[5] + b[5]], [0, 0, 0, 0, 0, 0]);
@@ -105,7 +111,7 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
   const delta = (state: Bucket, s: Student, direction: number): Score => [
     weights.load * squareDelta(state.load, direction * loadOf(s)),
     isRemark(s) ? squareDelta(state.remarkTotal, direction) : 0,
-    isRemark(s) ? weights.remark * squareDelta(count(state.remark, s.category), direction) : 0,
+    weights.remark * remarksOf(s).reduce((total, category) => total + squareDelta(count(state.remark, category), direction), 0),
     squareDelta(count(state.originGender, originClassKey(s) + ':' + s.gender), direction),
     squareDelta(count(state.originLevel, originClassKey(s) + ':' + s.level), direction),
     weights.total * squareDelta(state.total, direction) +
@@ -119,16 +125,12 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
     increment(state.origin, originClassKey(s), direction);
     increment(state.names, givenName(s), direction);
     if (s.separationGroup) increment(state.groups, s.separationGroup, direction);
-    if (isActive(s)) {
-      increment(state.originGender, originClassKey(s) + ':' + s.gender, direction);
-      increment(state.originLevel, originClassKey(s) + ':' + s.level, direction);
-      increment(state.gender, s.gender, direction);
-      increment(state.level, s.level, direction);
-    }
-    if (isRemark(s)) {
-      state.remarkTotal += direction;
-      increment(state.remark, s.category, direction);
-    }
+    increment(state.originGender, originClassKey(s) + ':' + s.gender, direction);
+    increment(state.originLevel, originClassKey(s) + ':' + s.level, direction);
+    increment(state.gender, s.gender, direction);
+    increment(state.level, s.level, direction);
+    if (isRemark(s)) state.remarkTotal += direction;
+    for (const category of remarksOf(s)) increment(state.remark, category, direction);
   };
   const groupSafe = (state: Bucket, s: Student) => !s.separationGroup || count(state.groups, s.separationGroup) === 0;
   const safe = (state: Bucket, s: Student) => groupSafe(state, s) && count(state.names, givenName(s)) === 0;
@@ -141,16 +143,16 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
   });
   // Place support students and students with more separation constraints first.
   const ordered = active.filter(s => !s.placementLocked).sort((a, b) =>
-    Number(b.category === StudentCategory.SpecialEd) - Number(a.category === StudentCategory.SpecialEd) ||
+    Number(isSupport(b)) - Number(isSupport(a)) ||
     (count(groupFrequency, b.separationGroup ?? '') + count(frequency, givenName(b))) -
     (count(groupFrequency, a.separationGroup ?? '') + count(frequency, givenName(a))) ||
     Number(isRemark(b)) - Number(isRemark(a)) ||
     a.level.localeCompare(b.level) ||
     a.currentClass.localeCompare(b.currentClass, 'ko', { numeric: true }) ||
     a.currentNumber - b.currentNumber || a.name.localeCompare(b.name, 'ko'));
-  let remainingSupport = ordered.filter(s => s.category === StudentCategory.SpecialEd).length;
+  let remainingSupport = ordered.filter(isSupport).length;
   for (const student of ordered) {
-    const nextSupport = remainingSupport - Number(student.category === StudentCategory.SpecialEd);
+    const nextSupport = remainingSupport - Number(isSupport(student));
     const available = classrooms.filter(candidate => remainingSupportCapacity(classrooms.map(c => states.get(c.id)!.load + (c.id === candidate.id ? loadOf(student) : 0)), quota) >= nextSupport);
     if (!available.length) throw new SupportQuotaError('no-feasible-slot');
     let candidates = available.filter(c => safe(states.get(c.id)!, student));
@@ -212,8 +214,10 @@ export function autoAssignStudents(students: Student[], classrooms: Classroom[],
             const totalDelta = squareDelta(source.remarkTotal, change) + squareDelta(target.remarkTotal, -change);
             if (totalDelta > 0) continue;
             let categoryDelta = 0;
-            for (const category of a.category === b.category ? [] : [a.category, b.category]) {
-              const amount = Number(isRemark(b) && b.category === category) - Number(isRemark(a) && a.category === category);
+            const remarksA = remarksOf(a), remarksB = remarksOf(b);
+            for (const category of BALANCED_REMARK_CATEGORIES) {
+              const amount = Number(remarksB.includes(category)) - Number(remarksA.includes(category));
+              if (amount === 0) continue;
               categoryDelta += squareDelta(count(source.remark, category), amount) + squareDelta(count(target.remark, category), -amount);
             }
             let improves = totalDelta < 0 || (totalDelta === 0 && categoryDelta < 0);

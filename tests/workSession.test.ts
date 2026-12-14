@@ -52,6 +52,17 @@ describe('Excel work session round trip', () => {
     expect(sheets.map(sheet => sheet.sheet)).toEqual(['편성결과', '학생명단', '배정상태', '작업설정']);
     expect(sheets[1].data[1][3]).toBe(original.students[0].name);
   });
+  it('stores and restores all remarks in the same roster cell', async () => {
+    const original = session();
+    original.students[0].category = StudentCategory.Twin;
+    original.students[0].additionalCategories = [StudentCategory.LearningDiff, StudentCategory.SpecialEd];
+    const bytes = buildWorkSessionWorkbook(original);
+    const sheets = await readWorkbook(Buffer.from(bytes));
+    expect(sheets.find(sheet => sheet.sheet === '학생명단')?.data[1][6]).toBe('쌍둥이, 학습, 도움');
+    const parsed = await parseAppFile(asFile(bytes));
+    if (parsed.kind !== 'session') throw new Error('not a session');
+    expect(normalize(parsed.session)).toEqual(normalize(original));
+  });
   it('includes readable class results, current origins, numbering and pin status in the same workbook', async () => {
     const original = session();
     const sheets = await readWorkbook(Buffer.from(buildWorkSessionWorkbook(original)));

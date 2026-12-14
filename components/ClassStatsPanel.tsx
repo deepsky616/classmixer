@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { Student, StudentCategory } from '../types';
 import { Users, User } from 'lucide-react';
 import { CATEGORY_CONFIG, EXCLUDED_CATEGORIES } from '../constants';
-import { isBalancedRemark, originClassKey } from '../assignmentPolicy';
+import { hasCategory, isBalancedRemark, isCountedStudent, originClassKey } from '../assignmentPolicy';
 
 interface Props {
   students: Student[];
@@ -13,12 +13,13 @@ interface Props {
 export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction = 0, privacyMode = true }) => {
   const stats = useMemo(() => {
     // Active students are those NOT in the excluded categories
-    const active = students.filter(s => !EXCLUDED_CATEGORIES.includes(s.category));
-    const excluded = students.filter(s => EXCLUDED_CATEGORIES.includes(s.category));
+    const active = students.filter(isCountedStudent);
+    const excluded = students.filter(s => !isCountedStudent(s));
 
     const counts: Record<string, number> = {};
     Object.values(StudentCategory).forEach(cat => {
-        counts[cat] = students.filter(s => s.category === cat).length;
+        const group = EXCLUDED_CATEGORIES.includes(cat) ? excluded : active;
+        counts[cat] = group.filter(s => hasCategory(s, cat)).length;
     });
 
     const levels = {
@@ -33,8 +34,8 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
     
     const originStats = originClasses.map(([cls, sample]) => {
         const classStudents = students.filter(s => originClassKey(s) === cls);
-        const classActive = classStudents.filter(s => !EXCLUDED_CATEGORIES.includes(s.category));
-        const classExcluded = classStudents.filter(s => EXCLUDED_CATEGORIES.includes(s.category));
+        const classActive = classStudents.filter(isCountedStudent);
+        const classExcluded = classStudents.filter(s => !isCountedStudent(s));
 
         return {
             id: cls,
@@ -54,7 +55,7 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
         };
     });
 
-    const specialEdCount = active.filter(s => s.category === StudentCategory.SpecialEd).length;
+    const specialEdCount = counts[StudentCategory.SpecialEd];
     const effectiveTotal = active.length + specialEdCount * Math.max(0, specialEdReduction);
     return {
       total: active.length,
@@ -79,8 +80,8 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
     StudentCategory.Adaptability
   ];
 
-  const excludedMaleCount = students.filter(s => EXCLUDED_CATEGORIES.includes(s.category) && s.gender === 'M').length;
-  const excludedFemaleCount = students.filter(s => EXCLUDED_CATEGORIES.includes(s.category) && s.gender === 'F').length;
+  const excludedMaleCount = students.filter(s => !isCountedStudent(s) && s.gender === 'M').length;
+  const excludedFemaleCount = students.filter(s => !isCountedStudent(s) && s.gender === 'F').length;
 
   if (privacyMode) return <div className="bg-slate-50 rounded-lg p-3 text-sm text-center">재학생 {stats.total}명</div>;
 

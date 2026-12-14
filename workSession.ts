@@ -2,6 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import { MAX_FILE_BYTES, MAX_STUDENTS, STUDENT_CSV_HEADER, parseStudentCSV } from './csv';
 import { StudentCategory, type Student } from './types';
 import { KOREAN_CLASS_LABELS } from './constants';
+import { studentCategories } from './assignmentPolicy';
 
 export interface WorkSession {
   students: Student[];
@@ -102,7 +103,10 @@ export function sessionSheets(session: WorkSession): WorkbookSheet[] {
   if (!session.students.length || session.students.length > MAX_STUDENTS) return fail('저장할 학생 명단이 없거나 3,000명을 초과했습니다.');
   const onOff = (value: boolean) => value ? '켜짐' : '꺼짐';
   const sheets: WorkbookSheet[] = [
-    { sheet: '학생명단', data: [STUDENT_CSV_HEADER, ...session.students.map(s => [s.currentGrade, s.currentClass, s.currentNumber, s.name, s.gender === 'M' ? '남' : '여', s.level, categoryNames[s.category]])] },
+    { sheet: '학생명단', data: [STUDENT_CSV_HEADER, ...session.students.map(s => [
+      s.currentGrade, s.currentClass, s.currentNumber, s.name, s.gender === 'M' ? '남' : '여', s.level,
+      studentCategories(s).map(category => categoryNames[category]).filter(Boolean).join(', '),
+    ])] },
     { sheet: '배정상태', data: [STATE_HEADER, ...session.students.map(s => [s.currentGrade, s.currentClass, s.currentNumber, s.id, s.assignedClassId === null ? '' : /^class-(\d+)$/.exec(s.assignedClassId)?.[1] ?? fail(), onOff(!!s.placementLocked), s.separationGroup ?? ''])] },
     { sheet: '작업설정', data: [['항목', '값'], ['파일형식', FORMAT], ['버전', 1], ['진급반수', session.classCount], ['지원감축', session.reduction], ['동명이인강조', onOff(session.highlightDuplicates)], ['개인정보가림', onOff(session.privacyMode)]] },
   ];

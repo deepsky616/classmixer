@@ -1,4 +1,4 @@
-import { isCountedStudent } from './assignmentPolicy';
+import { hasCategory, isCountedStudent } from './assignmentPolicy';
 import { StudentCategory, type Classroom, type Student } from './types';
 
 export type SupportQuotaCode = 'fixed-overflow' | 'support-capacity' | 'no-feasible-slot' | 'invalid-result';
@@ -14,7 +14,7 @@ export class SupportQuotaError extends Error {
 }
 export const normalizedReduction = (value: number): number => Math.max(0, Math.min(10, Math.floor(value) || 0));
 export const countedWeight = (student: Student, reduction: number): number => isCountedStudent(student)
-  ? 1 + (student.category === StudentCategory.SpecialEd ? normalizedReduction(reduction) : 0) : 0;
+  ? 1 + (hasCategory(student, StudentCategory.SpecialEd) ? normalizedReduction(reduction) : 0) : 0;
 
 export interface SupportQuotaBounds {
   minimum: number;
@@ -54,7 +54,7 @@ export function requireFeasibleSupportQuota(students: Student[], classrooms: Cla
   const fixedLoads = classrooms.map(c => students.filter(s => s.placementLocked && s.assignedClassId === c.id).reduce((sum, s) => sum + countedWeight(s, reduction), 0));
   const capacity = remainingSupportCapacity(fixedLoads, quota);
   if (capacity < 0) throw new SupportQuotaError('fixed-overflow');
-  const remaining = students.filter(s => isCountedStudent(s) && !s.placementLocked && s.category === StudentCategory.SpecialEd).length;
+  const remaining = students.filter(s => !s.placementLocked && isCountedStudent(s) && hasCategory(s, StudentCategory.SpecialEd)).length;
   if (remaining > capacity) throw new SupportQuotaError('support-capacity');
   return quota;
 }
@@ -65,7 +65,7 @@ export function supportQuotaStatus(students: Student[], classrooms: Classroom[],
   const complete = students.filter(isCountedStudent).every(s => s.assignedClassId !== null && ids.has(s.assignedClassId));
   const rows = classrooms.map(c => {
     const members = students.filter(s => s.assignedClassId === c.id && isCountedStudent(s));
-    const supportCount = members.filter(s => s.category === StudentCategory.SpecialEd).length;
+    const supportCount = members.filter(s => hasCategory(s, StudentCategory.SpecialEd)).length;
     return { classId: c.id, label: c.name, actualCount: members.length, supportCount,
       effectiveCount: members.length + supportCount * normalizedReduction(reduction) };
   });
