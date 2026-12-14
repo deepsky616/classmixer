@@ -1,8 +1,9 @@
 import React from 'react';
 import { useDraggable } from '@dnd-kit/core';
-import type { Student } from '../types';
+import { StudentCategory, type Student } from '../types';
 import { CATEGORY_CONFIG, DUPLICATE_COLORS } from '../constants';
 import { studentCode } from '../privacy';
+import { studentCategories } from '../assignmentPolicy';
 
 interface Props {
   student: Student;
@@ -28,7 +29,10 @@ export const StudentCard: React.FC<Props> = ({ student, classNumber, duplicateCo
       </div>
       <div className="flex flex-wrap gap-2 text-sm mt-2">
         <span>그룹 {student.level}</span><span>{student.currentGrade}학년 {student.currentClass}반 {student.currentNumber}번</span>
-        {student.category !== 'NORMAL' && <span className="flex items-center gap-1" title={config.label}>{config.icon}{config.label}</span>}
+        {studentCategories(student).filter(category => category !== StudentCategory.Normal).map(category => {
+          const remark = CATEGORY_CONFIG[category];
+          return <span key={category} className="flex items-center gap-1" title={remark.label}>{remark.icon}{remark.label}</span>;
+        })}
       </div>
     </div>}
     </div>

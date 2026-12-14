@@ -85,7 +85,7 @@ export function parseStudentCSV(text: string): Student[] {
     const values = row.map(value => value.trim());
     const grade = values[0];
     const name = values[nameIndex], rawGender = values[nameIndex + 1], rawLevel = values[nameIndex + 2];
-    const rawCategory = values[optionalIndex] ?? '', separationGroup = values[optionalIndex + 1] ?? '';
+    const rawRemarks = values[optionalIndex] ?? '', separationGroup = values[optionalIndex + 1] ?? '';
     const rawPriority = values[optionalIndex + 2] ?? '';
     if (!/^(?:[1-9]|1[0-2])$/.test(grade)) fail('학년은 1~12 숫자로 입력하세요.');
     let classText: string, numberText: string;
@@ -104,7 +104,14 @@ export function parseStudentCSV(text: string): Student[] {
     if (!gender) fail('성별은 남/여 또는 M/F로 입력하세요.');
     const level = rawLevel.toUpperCase();
     if (!['A', 'B', 'C'].includes(level)) fail('그룹은 A/B/C로 입력하세요.');
-    if (!Object.hasOwn(categories, rawCategory)) fail('비고는 양식에 있는 분류만 입력하세요. 상담 내용 등 상세 사유는 입력하지 마세요.');
+    const remarks = new Set<StudentCategory>();
+    for (const token of rawRemarks.split(/[,，/／·、;；\r\n]+/u)) {
+      const label = token.trim();
+      if (!Object.hasOwn(categories, label)) fail('비고는 양식에 있는 분류만 쉼표 등으로 구분해 입력하세요. 예: 쌍둥이, 학습부진. 상담 내용 등 상세 사유는 입력하지 마세요.');
+      const category = categories[label];
+      if (category !== StudentCategory.Normal) remarks.add(category);
+    }
+    const [category = StudentCategory.Normal, ...additionalCategories] = remarks;
     if (separationGroup && !/^[A-Za-z0-9_-]{1,32}$/.test(separationGroup)) fail('분리그룹은 영문·숫자·밑줄·하이픈으로 32자 이내의 임의 코드를 사용하세요.');
     const assignedClassId = priorityClass(rawPriority);
     if (rawPriority && !assignedClassId) fail('우선배치반은 1~30 또는 가반·나반 같은 표시를 사용하세요.');
@@ -115,8 +122,9 @@ export function parseStudentCSV(text: string): Student[] {
     positions.add(key);
     return {
       id: uuidv4(), name, gender: gender!, level: level as Student['level'],
-      category: categories[rawCategory], currentGrade: Number(grade),
+      category, currentGrade: Number(grade),
       currentClass, currentNumber, assignedClassId,
+      ...(additionalCategories.length ? { additionalCategories } : {}),
       ...(rawPriority ? { placementLocked: true } : {}),
       ...(separationGroup ? { separationGroup } : {}),
     };

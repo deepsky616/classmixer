@@ -2,11 +2,12 @@ import React from 'react';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { autoAssignStudents, generateClassrooms } from '../utils';
-import { BALANCED_REMARK_CATEGORIES, EXCLUDED_CATEGORIES, isBalancedRemark, isCountedStudent } from '../assignmentPolicy';
+import { BALANCED_REMARK_CATEGORIES, EXCLUDED_CATEGORIES, hasCategory, isBalancedRemark, isCountedStudent } from '../assignmentPolicy';
 import { StudentCategory, type Student } from '../types';
 import { prepareAssignmentTask, applyAssignmentResult } from '../assignmentProtocol';
 import { validateAssignment } from '../privacy';
 import { ClassStatsPanel } from '../components/ClassStatsPanel';
+import { supportQuotaStatus } from '../supportQuota';
 
 const roster = (size: number): Student[] => Array.from({ length: size }, (_, i) => ({
   id: 'remark-' + i, name: '가상학생' + i, gender: i % 2 ? 'F' : 'M', level: (['A', 'B', 'C'] as const)[i % 3],
@@ -69,9 +70,43 @@ describe('remark distribution policy', () => {
     const withTwins = students.map((s, i) => i < 37 ? { ...s, category: StudentCategory.Twin } : s);
     expect(autoAssignStudents(withTwins, generateClassrooms(4)).map(s => s.assignedClassId)).toEqual(autoAssignStudents(students, generateClassrooms(4)).map(s => s.assignedClassId));
   });
+  it('balances each applicable remark through the worker and counts each student only once in the total', () => {
+    const students = roster(60);
+    students.slice(0, 8).forEach((student, i) => {
+      student.category = StudentCategory.Twin;
+      student.additionalCategories = [StudentCategory.LearningDiff, i < 4 ? StudentCategory.SpecialEd : StudentCategory.FamilyEnv];
+    });
+    const classes = generateClassrooms(4);
+    const result = throughWorker(students);
+    expect(counts(result, classes, isBalancedRemark)).toEqual([2, 2, 2, 2]);
+    expect(counts(result, classes, s => hasCategory(s, StudentCategory.LearningDiff))).toEqual([2, 2, 2, 2]);
+    expect(counts(result, classes, s => hasCategory(s, StudentCategory.FamilyEnv))).toEqual([1, 1, 1, 1]);
+    expect(supportQuotaStatus(result, classes, 2).rows.map(row => row.effectiveCount)).toEqual([17, 17, 17, 17]);
+  });
+  it('reduces the actual quota for a secondary support remark and gives exclusions precedence in any order', () => {
+    const students = roster(19);
+    students[0].category = StudentCategory.Twin;
+    students[0].additionalCategories = [StudentCategory.SpecialEd];
+    students[18].category = StudentCategory.FamilyEnv;
+    students[18].additionalCategories = [StudentCategory.SpecialEd, StudentCategory.TransferOut, StudentCategory.Twin];
+    const result = throughWorker(students, 2);
+    const classes = generateClassrooms(2);
+    const quota = supportQuotaStatus(result, classes, 2);
+    expect(quota.satisfied).toBe(true);
+    expect(quota.rows.find(row => row.supportCount === 1)).toMatchObject({ actualCount: 8, effectiveCount: 10 });
+    expect(quota.rows.find(row => row.supportCount === 0)).toMatchObject({ actualCount: 10, effectiveCount: 10 });
+    expect(isCountedStudent(result[18])).toBe(false);
+    expect(isBalancedRemark(result[18])).toBe(false);
+    expect(validateAssignment(result, classes).warnings).toContainEqual(expect.stringContaining('분리그룹이 없는 쌍둥이'));
+  });
   it('preserves fixed students and reports unavoidable remark imbalance', () => {
     const students = roster(80);
-    students.slice(0, 7).forEach(s => { s.category = StudentCategory.LearningDiff; s.placementLocked = true; s.assignedClassId = 'class-1'; });
+    students.slice(0, 7).forEach(s => {
+      s.category = StudentCategory.Twin;
+      s.additionalCategories = [StudentCategory.LearningDiff];
+      s.placementLocked = true;
+      s.assignedClassId = 'class-1';
+    });
     const classes = generateClassrooms(4), result = autoAssignStudents(students, classes);
     expect(result.slice(0, 7).every(s => s.placementLocked && s.assignedClassId === 'class-1')).toBe(true);
     const warnings = validateAssignment(result, classes).warnings;
@@ -87,9 +122,14 @@ describe('remark distribution policy', () => {
   });
   it('shows actual enrollment, excluded records and balanced-remark targets separately', () => {
     const students = roster(7).map((s, i) => ({ ...s, category: [StudentCategory.Normal, StudentCategory.Twin, StudentCategory.LearningDiff, ...EXCLUDED_CATEGORIES][i] }));
+    students[2].category = StudentCategory.Twin;
+    students[2].additionalCategories = [StudentCategory.LearningDiff, StudentCategory.FamilyEnv];
+    students[3].additionalCategories = [StudentCategory.LearningDiff, StudentCategory.SpecialEd];
     const visible = renderToStaticMarkup(<ClassStatsPanel students={students} privacyMode={false} />).replace(/<[^>]+>/g, '');
     expect(visible).toContain('재학생 3명');
     expect(visible).toContain('인원 제외 4명 · 비고 배분 대상 1명');
+    expect(visible).toContain('학습부진:1');
+    expect(visible).not.toContain('도움반:');
     const masked = renderToStaticMarkup(<ClassStatsPanel students={students} privacyMode />).replace(/<[^>]+>/g, '');
     expect(masked).toBe('재학생 3명');
   });

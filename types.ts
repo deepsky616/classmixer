@@ -22,6 +22,7 @@ export interface Student {
   gender: Gender;
   level: AcademicLevel; // Renamed to 'Group' in UI, keeping 'level' in code for consistency
   category: StudentCategory;
+  additionalCategories?: StudentCategory[];
   currentGrade: number; // 현학년
   currentClass: string; // 현학급
   currentNumber: number; // 현번호

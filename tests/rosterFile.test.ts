@@ -4,6 +4,7 @@ import { unzipSync, strFromU8, zipSync, strToU8 } from 'fflate';
 import { readSheet } from 'read-excel-file/node';
 import { inspectWorkbookArchive, parseRosterFile, parseWorkbookRows } from '../rosterFile';
 import { STUDENT_CSV_HEADER, MAX_FILE_BYTES } from '../csv';
+import { StudentCategory } from '../types';
 
 const asset = readFileSync(new URL('../public/templates/반편성_양식.xlsx', import.meta.url));
 const asArrayBuffer = (bytes: Uint8Array) => new Uint8Array(bytes).buffer;
@@ -39,6 +40,14 @@ describe('readable Excel download template', () => {
     expect(parsed[0]).toMatchObject({ currentGrade: 3, currentClass: '1', currentNumber: 1, name: '예시학생가', assignedClassId: null });
     expect(parsed.every(student => !student.placementLocked && !student.separationGroup)).toBe(true);
   });
+  it('imports multiple codes from one remark cell in the existing Excel template', async () => {
+    const zip = unzipSync(asset);
+    const path = 'xl/worksheets/sheet1.xml';
+    zip[path] = strToU8(strFromU8(zip[path]).replace('<x:c r="G2" t="str" />',
+      '<x:c r="G2" t="str"><x:v>쌍둥이, 학습부진</x:v></x:c>'));
+    const [student] = await parseRosterFile(new File([asArrayBuffer(zipSync(zip))], '반편성_양식.xlsx'));
+    expect(student).toMatchObject({ category: StudentCategory.Twin, additionalCategories: [StudentCategory.LearningDiff] });
+  });
 });
 
 describe('spreadsheet import', () => {
@@ -51,6 +60,13 @@ describe('spreadsheet import', () => {
     const students = parseWorkbookRows([STUDENT_CSV_HEADER, [3, 1, 1, '가상학생', '남', 'A'], [null, null, null]]);
     expect(students).toHaveLength(1);
     expect(students[0].name).toBe('가상학생');
+  });
+  it('deduplicates aliases and accepts slashes, middle dots and line breaks between categories', () => {
+    const [student] = parseWorkbookRows([STUDENT_CSV_HEADER, [3, 1, 1, '가상학생', '남', 'A', '학습 / 학습부진 · 도움반\n관계']]);
+    expect(student).toMatchObject({ category: StudentCategory.LearningDiff, additionalCategories: [StudentCategory.SpecialEd, StudentCategory.PeerRel] });
+  });
+  it('rejects an unknown code even alongside a supported category', () => {
+    expect(() => parseWorkbookRows([STUDENT_CSV_HEADER, [3, 1, 1, '가상학생', '남', 'A', '쌍둥이, 예시 상세 기록']])).toThrow('비고는 양식에 있는 분류만');
   });
   it('does not silently ignore unexpected content columns', () => {
     expect(() => parseWorkbookRows([STUDENT_CSV_HEADER, [3, 1, 1, '가상학생', '남', 'A', '', '개인정보']])).toThrow('열 수');

@@ -1,6 +1,6 @@
 import type { Classroom, Student } from './types';
 import { CATEGORY_CONFIG } from './constants';
-import { BALANCED_REMARK_CATEGORIES, isBalancedRemark, isCountedStudent, originClassKey } from './assignmentPolicy';
+import { BALANCED_REMARK_CATEGORIES, hasCategory, isBalancedRemark, isCountedStudent, originClassKey } from './assignmentPolicy';
 import { StudentCategory } from './types';
 import { lockedPlacementError } from './placements';
 import { supportQuotaStatus } from './supportQuota';
@@ -79,7 +79,7 @@ export function validateAssignment(students: Student[], classrooms: Classroom[],
     const members = students.filter(s => s.assignedClassId === cls.id);
     const active = members.filter(isCountedStudent);
     remarkTotals.push(active.filter(isBalancedRemark).length);
-    for (const category of BALANCED_REMARK_CATEGORIES) remarkCategories.get(category)!.push(active.filter(s => s.category === category).length);
+    for (const category of BALANCED_REMARK_CATEGORIES) remarkCategories.get(category)!.push(active.filter(s => hasCategory(s, category)).length);
     for (const origin of origins.keys()) {
       const membersFromOrigin = active.filter(s => originClassKey(s) === origin);
       for (const gender of ['M', 'F']) originGenders.get(origin + ':' + gender)!.push(membersFromOrigin.filter(s => s.gender === gender).length);
@@ -109,7 +109,7 @@ export function validateAssignment(students: Student[], classrooms: Classroom[],
   }
   if (Object.values(genders).some(values => spread(values) > 2)) warnings.push('학급별 같은 성별 인원 차이가 2명을 넘습니다.');
   if (Object.values(levels).some(values => spread(values) > 2)) warnings.push('학급별 같은 그룹 인원 차이가 2명을 넘습니다.');
-  if (students.some(s => s.category === StudentCategory.Twin && !s.separationGroup)) warnings.push('분리그룹이 없는 쌍둥이 학생이 있습니다. 실제 형제자매 쌍에 같은 분리그룹 코드를 입력하거나 담당자가 분리 여부를 확인하세요.');
+  if (students.some(s => isCountedStudent(s) && hasCategory(s, StudentCategory.Twin) && !s.separationGroup)) warnings.push('분리그룹이 없는 쌍둥이 학생이 있습니다. 실제 형제자매 쌍에 같은 분리그룹 코드를 입력하거나 담당자가 분리 여부를 확인하세요.');
   return { errors, warnings };
 }
 

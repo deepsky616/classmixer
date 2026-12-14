@@ -38,6 +38,7 @@ export function prepareAssignmentTask(students: Student[], classrooms: Classroom
         gender: student.gender,
         level: student.level,
         category: student.category,
+        ...(student.additionalCategories?.length ? { additionalCategories: [...student.additionalCategories] } : {}),
         currentGrade: 0,
         currentClass: token(origins, originClassKey(student), 'origin-'),
         currentNumber: index + 1,
