@@ -13,18 +13,18 @@ const file = () => new File([asArrayBuffer(asset)], '반편성_양식.xlsx');
 describe('readable Excel download template', () => {
   it('contains only the seven requested fields, with no separation or priority columns', async () => {
     const rows = await readSheet(asset, 1);
-    expect(rows[0]).toEqual(['학년', '학급', '번호', '이름', '성별(남/여)', '그룹(A/B/C)', '비고(전출/유예/면제/유급/도움/학습/쌍둥이/가정/관계/적응)']);
+    expect(rows[0]).toEqual(['학년', '학급', '번호', '이름', '성별(남/여)', '그룹(A/B/C)', '비고(전출/유예/면제/유급/도움/학습/쌍둥이/가정/관계/적응/학생선수)']);
     expect(rows[0]).toEqual(STUDENT_CSV_HEADER);
     expect(rows[0]).not.toContain('분리그룹');
     expect(rows[0]).not.toContain('우선배치반');
   });
-  it('preserves the original header and example rows with only column widths added', async () => {
+  it('preserves the example rows and gives the expanded remark header enough space', async () => {
     const zip = unzipSync(asset);
     const xml = strFromU8(zip['xl/worksheets/sheet1.xml']);
     const columns = [...xml.matchAll(/<(?:\w+:)?col\b([^>]+)\/?\s*>/g)].map(match => Number(/\bwidth="([^"]+)"/.exec(match[1])?.[1]));
     expect(columns).toHaveLength(7);
     expect(columns.every(width => width >= 8)).toBe(true);
-    expect(columns[6]).toBeGreaterThanOrEqual(54);
+    expect(columns[6]).toBeGreaterThanOrEqual(66);
     expect(xml).not.toContain('state="frozen"');
     const workbook = strFromU8(zip['xl/workbook.xml']);
     expect([...workbook.matchAll(/<(?:\w+:)?sheet\b/g)]).toHaveLength(1);
@@ -40,13 +40,13 @@ describe('readable Excel download template', () => {
     expect(parsed[0]).toMatchObject({ currentGrade: 3, currentClass: '1', currentNumber: 1, name: '예시학생가', assignedClassId: null });
     expect(parsed.every(student => !student.placementLocked && !student.separationGroup)).toBe(true);
   });
-  it('imports multiple codes from one remark cell in the existing Excel template', async () => {
+  it('imports an athlete alongside another code from the downloadable Excel template', async () => {
     const zip = unzipSync(asset);
     const path = 'xl/worksheets/sheet1.xml';
     zip[path] = strToU8(strFromU8(zip[path]).replace('<x:c r="G2" t="str" />',
-      '<x:c r="G2" t="str"><x:v>쌍둥이, 학습부진</x:v></x:c>'));
+      '<x:c r="G2" t="str"><x:v>쌍둥이, 학습부진, 학생선수</x:v></x:c>'));
     const [student] = await parseRosterFile(new File([asArrayBuffer(zipSync(zip))], '반편성_양식.xlsx'));
-    expect(student).toMatchObject({ category: StudentCategory.Twin, additionalCategories: [StudentCategory.LearningDiff] });
+    expect(student).toMatchObject({ category: StudentCategory.Twin, additionalCategories: [StudentCategory.LearningDiff, StudentCategory.Athlete] });
   });
 });
 

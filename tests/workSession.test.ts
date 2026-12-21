@@ -55,10 +55,10 @@ describe('Excel work session round trip', () => {
   it('stores and restores all remarks in the same roster cell', async () => {
     const original = session();
     original.students[0].category = StudentCategory.Twin;
-    original.students[0].additionalCategories = [StudentCategory.LearningDiff, StudentCategory.SpecialEd];
+    original.students[0].additionalCategories = [StudentCategory.LearningDiff, StudentCategory.SpecialEd, StudentCategory.Athlete];
     const bytes = buildWorkSessionWorkbook(original);
     const sheets = await readWorkbook(Buffer.from(bytes));
-    expect(sheets.find(sheet => sheet.sheet === '학생명단')?.data[1][6]).toBe('쌍둥이, 학습, 도움');
+    expect(sheets.find(sheet => sheet.sheet === '학생명단')?.data[1][6]).toBe('쌍둥이, 학습, 도움, 학생선수');
     const parsed = await parseAppFile(asFile(bytes));
     if (parsed.kind !== 'session') throw new Error('not a session');
     expect(normalize(parsed.session)).toEqual(normalize(original));
@@ -76,11 +76,20 @@ describe('Excel work session round trip', () => {
   it('continues to import earlier three-sheet work files', async () => {
     const original = session();
     const zip = unzipSync(buildWorkSessionWorkbook(original));
+    zip['xl/worksheets/sheet2.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet2.xml']).replace('/학생선수)', ')'));
     delete zip['xl/worksheets/sheet1.xml'];
     zip['xl/workbook.xml'] = strToU8(strFromU8(zip['xl/workbook.xml']).replace(/<sheet name="편성결과"[^>]*\/>/, ''));
     zip['xl/_rels/workbook.xml.rels'] = strToU8(strFromU8(zip['xl/_rels/workbook.xml.rels']).replace(/<Relationship Id="rId1"[^>]*\/>/, ''));
     zip['[Content_Types].xml'] = strToU8(strFromU8(zip['[Content_Types].xml']).replace(/<Override PartName="\/xl\/worksheets\/sheet1.xml"[^>]*\/>/, ''));
     zip['xl/worksheets/sheet4.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet4.xml']).replace('<c r="B3"><v>3</v></c>', '<c r="B3"><v>1</v></c>'));
+    const parsed = await parseAppFile(asFile(zipSync(zip)));
+    if (parsed.kind !== 'session') throw new Error('not a session');
+    expect(normalize(parsed.session)).toEqual(normalize(original));
+  });
+  it('restores an earlier four-sheet file with the original remark header', async () => {
+    const original = session();
+    const zip = unzipSync(buildWorkSessionWorkbook(original));
+    zip['xl/worksheets/sheet2.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet2.xml']).replace('/학생선수)', ')'));
     const parsed = await parseAppFile(asFile(zipSync(zip)));
     if (parsed.kind !== 'session') throw new Error('not a session');
     expect(normalize(parsed.session)).toEqual(normalize(original));

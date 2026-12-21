@@ -6,7 +6,7 @@ export const EXCLUDED_CATEGORIES: StudentCategory[] = [
 ];
 export const BALANCED_REMARK_CATEGORIES: StudentCategory[] = [
   StudentCategory.SpecialEd, StudentCategory.LearningDiff, StudentCategory.FamilyEnv,
-  StudentCategory.PeerRel, StudentCategory.Adaptability,
+  StudentCategory.PeerRel, StudentCategory.Adaptability, StudentCategory.Athlete,
 ];
 export const hasCategory = (student: Student, category: StudentCategory): boolean =>
   student.category === category || (student.additionalCategories?.includes(category) ?? false);

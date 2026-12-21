@@ -75,13 +75,27 @@ describe('remark distribution policy', () => {
     students.slice(0, 8).forEach((student, i) => {
       student.category = StudentCategory.Twin;
       student.additionalCategories = [StudentCategory.LearningDiff, i < 4 ? StudentCategory.SpecialEd : StudentCategory.FamilyEnv];
+      if (i < 4) student.additionalCategories.push(StudentCategory.Athlete);
     });
     const classes = generateClassrooms(4);
     const result = throughWorker(students);
     expect(counts(result, classes, isBalancedRemark)).toEqual([2, 2, 2, 2]);
     expect(counts(result, classes, s => hasCategory(s, StudentCategory.LearningDiff))).toEqual([2, 2, 2, 2]);
     expect(counts(result, classes, s => hasCategory(s, StudentCategory.FamilyEnv))).toEqual([1, 1, 1, 1]);
+    expect(counts(result, classes, s => hasCategory(s, StudentCategory.Athlete))).toEqual([1, 1, 1, 1]);
     expect(supportQuotaStatus(result, classes, 2).rows.map(row => row.effectiveCount)).toEqual([17, 17, 17, 17]);
+  });
+  it('balances athletes independently of support and other remark counts', () => {
+    const students = roster(40);
+    for (const [index, student] of students.entries()) {
+      if (index < 12) student.category = StudentCategory.LearningDiff;
+      if (index < 8) student.additionalCategories = [StudentCategory.Athlete];
+    }
+    const classes = generateClassrooms(4);
+    const result = throughWorker(students);
+    expect(counts(result, classes, s => hasCategory(s, StudentCategory.Athlete))).toEqual([2, 2, 2, 2]);
+    expect(counts(result, classes, isBalancedRemark)).toEqual([3, 3, 3, 3]);
+    expect(supportQuotaStatus(result, classes, 2).rows.map(row => row.effectiveCount)).toEqual([10, 10, 10, 10]);
   });
   it('reduces the actual quota for a secondary support remark and gives exclusions precedence in any order', () => {
     const students = roster(19);

@@ -1,5 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
-import { MAX_FILE_BYTES, MAX_STUDENTS, STUDENT_CSV_HEADER, parseStudentCSV } from './csv';
+import { LEGACY_STUDENT_CSV_HEADER, MAX_FILE_BYTES, MAX_STUDENTS, STUDENT_CSV_HEADER, parseStudentCSV } from './csv';
 import { StudentCategory, type Student } from './types';
 import { KOREAN_CLASS_LABELS } from './constants';
 import { studentCategories } from './assignmentPolicy';
@@ -20,6 +20,7 @@ const FORMAT = 'ClassMixer 작업저장';
 const categoryNames: Record<StudentCategory, string> = {
   NORMAL: '', TWIN: '쌍둥이', LEARNING_DIFF: '학습', SPECIAL_ED: '도움', TRANSFER_OUT: '전출',
   DEFERRAL: '유예', EXEMPTION: '면제', RETENTION: '유급', FAMILY_ENV: '가정', PEER_REL: '관계', ADAPTABILITY: '적응',
+  ATHLETE: '학생선수',
 };
 const fail = (message = '작업 파일의 구성이나 데이터가 올바르지 않습니다. 작업 저장으로 받은 파일을 선택하세요.'): never => { throw new Error(message); };
 const cell = (value: unknown): string => {
@@ -58,7 +59,7 @@ export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
   const highlightDuplicates = toggle(settings[5][1]);
   const privacyMode = toggle(settings[6][1]);
   const roster = rowsOf(sheets[0].data, 7);
-  if (!roster.length || !same(roster[0], STUDENT_CSV_HEADER)) return fail();
+  if (!roster.length || !(same(roster[0], STUDENT_CSV_HEADER) || same(roster[0], LEGACY_STUDENT_CSV_HEADER))) return fail();
   const students = parseStudentCSV(roster.map(csvRow).join('\r\n'));
   const states = rowsOf(sheets[1].data, 7);
   if (!states.length || !same(states[0], STATE_HEADER) || states.length !== students.length + 1) return fail('명단과 배정상태의 학생 수가 다릅니다.');
@@ -136,7 +137,7 @@ export function buildWorkSessionWorkbook(session: WorkSession): Uint8Array {
   put('_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relns}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
   put('xl/workbook.xml', `<workbook xmlns="${ns}" xmlns:r="${relns}"><sheets>` + sheets.map((s, i) => `<sheet name="${xml(s.sheet)}" sheetId="${i + 1}" r:id="rId${i + 1}"${s.sheet === '배정상태' ? ' state="hidden"' : ''}/>`).join('') + '</sheets></workbook>');
   put('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${relns}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + '</Relationships>');
-  const widths = [[12, 12, 12, 18, 12, 12, 12, 18], [8, 8, 8, 18, 16, 16, 56], [8, 8, 8, 40, 12, 18, 18], [22, 30]];
+  const widths = [[12, 12, 12, 18, 12, 12, 12, 18], [8, 8, 8, 18, 16, 16, 66], [8, 8, 8, 40, 12, 18, 18], [22, 30]];
   sheets.forEach((s, i) => {
     const rows = s.data.map((row, r) => `<row r="${r + 1}">` + row.map((value, c) => {
       const ref = String.fromCharCode(65 + c) + (r + 1);
