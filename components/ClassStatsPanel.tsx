@@ -77,7 +77,8 @@ export const ClassStatsPanel: React.FC<Props> = ({ students, specialEdReduction 
     // Removed SameName
     StudentCategory.FamilyEnv,
     StudentCategory.PeerRel,
-    StudentCategory.Adaptability
+    StudentCategory.Adaptability,
+    StudentCategory.Athlete
   ];
 
   const excludedMaleCount = students.filter(s => !isCountedStudent(s) && s.gender === 'M').length;

@@ -44,12 +44,13 @@ const categories: Record<string, StudentCategory> = {
   '가정환경': StudentCategory.FamilyEnv, '관계': StudentCategory.PeerRel,
   '급우관계': StudentCategory.PeerRel, '적응': StudentCategory.Adaptability,
   '환경적응': StudentCategory.Adaptability, '환경적응력': StudentCategory.Adaptability,
+  '학생선수': StudentCategory.Athlete, '학생 선수': StudentCategory.Athlete,
 };
 
-export const STUDENT_CSV_HEADER = [
-  '학년', '학급', '번호', '이름', '성별(남/여)', '그룹(A/B/C)',
-  '비고(전출/유예/면제/유급/도움/학습/쌍둥이/가정/관계/적응)',
-];
+const ROSTER_FIELDS = ['학년', '학급', '번호', '이름', '성별(남/여)', '그룹(A/B/C)'];
+const REMARK_LABELS = '전출/유예/면제/유급/도움/학습/쌍둥이/가정/관계/적응';
+export const LEGACY_STUDENT_CSV_HEADER = [...ROSTER_FIELDS, `비고(${REMARK_LABELS})`];
+export const STUDENT_CSV_HEADER = [...ROSTER_FIELDS, `비고(${REMARK_LABELS}/학생선수)`];
 
 function priorityClass(value: string): string | null {
   if (!value) return null;

@@ -13,7 +13,8 @@ export enum StudentCategory {
   Retention = 'RETENTION', // 유급
   FamilyEnv = 'FAMILY_ENV', // 가정환경
   PeerRel = 'PEER_REL', // 급우관계
-  Adaptability = 'ADAPTABILITY' // 환경적응력
+  Adaptability = 'ADAPTABILITY', // 환경적응력
+  Athlete = 'ATHLETE' // 학생선수
 }
 
 export interface Student {

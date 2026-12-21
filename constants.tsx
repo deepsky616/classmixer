@@ -1,5 +1,5 @@
 import { StudentCategory } from './types';
-import { User, Users, BookOpen, UserMinus, Home, HeartHandshake, Sprout, Heart, Clock, FileX, RotateCcw } from 'lucide-react';
+import { User, Users, BookOpen, UserMinus, Home, HeartHandshake, Sprout, Heart, Clock, FileX, RotateCcw, Medal } from 'lucide-react';
 import React from 'react';
 
 export { EXCLUDED_CATEGORIES } from './assignmentPolicy';
@@ -59,6 +59,11 @@ export const CATEGORY_CONFIG: Record<StudentCategory, { label: string; color: st
     label: '환경적응', 
     color: 'bg-orange-50 border-orange-200 text-orange-700',
     icon: <Sprout className="w-3 h-3" />
+  },
+  [StudentCategory.Athlete]: {
+    label: '학생선수',
+    color: 'bg-cyan-50 border-cyan-200 text-cyan-700',
+    icon: <Medal className="w-3 h-3" />
   },
 };
 
