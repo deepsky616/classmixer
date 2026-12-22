@@ -16,12 +16,15 @@ export const SESSION_SHEETS = ['학생명단', '배정상태', '작업설정'];
 const STATE_HEADER = ['학년', '학급', '번호', '학생코드', '진급반', '우선배치고정', '분리그룹'];
 const SETTING_NAMES = ['파일형식', '버전', '진급반수', '지원감축', '동명이인강조', '개인정보가림'];
 const RESULT_HEADER = ['진급학년', '진급반', '진급번호', '이름', '현재학년', '현재학급', '현재번호', '우선배치고정'];
+const LOOKUP_SHEET = '진급반 조회';
+const LOOKUP_HEADER = ['현재 학년', '현재 학급', '현재 번호', '이름', '진급반', '비고'];
 const FORMAT = 'ClassMixer 작업저장';
 const categoryNames: Record<StudentCategory, string> = {
   NORMAL: '', TWIN: '쌍둥이', LEARNING_DIFF: '학습', SPECIAL_ED: '도움', TRANSFER_OUT: '전출',
   DEFERRAL: '유예', EXEMPTION: '면제', RETENTION: '유급', FAMILY_ENV: '가정', PEER_REL: '관계', ADAPTABILITY: '적응',
   ATHLETE: '학생선수',
 };
+const remarks = (student: Student) => studentCategories(student).map(category => categoryNames[category]).filter(Boolean).join(', ');
 const fail = (message = '작업 파일의 구성이나 데이터가 올바르지 않습니다. 작업 저장으로 받은 파일을 선택하세요.'): never => { throw new Error(message); };
 const cell = (value: unknown): string => {
   if (value === null || value === undefined) return '';
@@ -45,23 +48,24 @@ export function isWorkSession(sheets: WorkbookSheet[]): boolean {
 }
 
 export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
-  const unified = sheets[0]?.sheet === '편성결과';
-  const result = unified ? sheets[0] : null;
-  sheets = unified ? sheets.slice(1) : sheets;
-  if (!same(sheets.map(({ sheet }) => sheet), SESSION_SHEETS)) return fail();
-  const settings = rowsOf(sheets[2].data, 2);
+  const views = sheets.slice(0, -SESSION_SHEETS.length);
+  const core = sheets.slice(-SESSION_SHEETS.length);
+  if (!same(core.map(({ sheet }) => sheet), SESSION_SHEETS)) return fail();
+  const settings = rowsOf(core[2].data, 2);
   if (settings.length !== SETTING_NAMES.length + 1 || !same(settings[0], ['항목', '값']) ||
       !same(settings.slice(1).map(row => row[0]), SETTING_NAMES) || settings[1][1] !== FORMAT) return fail();
   const version = settings[2][1];
-  if (!(unified ? ['2', '3'].includes(version) : version === '1')) return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
+  if (!['1', '2', '3', '4'].includes(version)) return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
+  const expectedNames = version === '1' ? [] : version === '4' ? ['편성결과', LOOKUP_SHEET] : ['편성결과'];
+  if (!same(views.map(({ sheet }) => sheet), expectedNames)) return fail();
   const classCount = integer(settings[3][1], 2, 30);
   const reduction = integer(settings[4][1], 0, 10);
   const highlightDuplicates = toggle(settings[5][1]);
   const privacyMode = toggle(settings[6][1]);
-  const roster = rowsOf(sheets[0].data, 7);
+  const roster = rowsOf(core[0].data, 7);
   if (!roster.length || !(same(roster[0], STUDENT_CSV_HEADER) || same(roster[0], LEGACY_STUDENT_CSV_HEADER))) return fail();
   const students = parseStudentCSV(roster.map(csvRow).join('\r\n'));
-  const states = rowsOf(sheets[1].data, 7);
+  const states = rowsOf(core[1].data, 7);
   if (!states.length || !same(states[0], STATE_HEADER) || states.length !== students.length + 1) return fail('명단과 배정상태의 학생 수가 다릅니다.');
   const byPosition = new Map(students.map(student => [`${student.currentGrade}:${student.currentClass}:${student.currentNumber}`, student]));
   const ids = new Set<string>();
@@ -79,25 +83,41 @@ export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
     ids.add(row[3]); positions.add(key);
   }
   const session = { students, classCount, reduction, highlightDuplicates, privacyMode };
-  if (result) {
-    const actual = rowsOf(result.data, RESULT_HEADER.length);
-    const expected = rowsOf(resultSheet(session, version === '2').data, RESULT_HEADER.length);
-    if (!same(actual[0] ?? [], RESULT_HEADER) || !same(actual.slice(1).map(csvRow).sort(), expected.slice(1).map(csvRow).sort())) {
-      return fail('편성결과와 복원 정보가 다릅니다. 웹앱에서 수정한 뒤 다시 저장하세요.');
+  if (views.length) {
+    const expectedViews = assignmentSheets(session, version === '2');
+    for (const [index, view] of views.entries()) {
+      const expectedData = expectedViews[index].data;
+      const width = expectedData[0].length;
+      const actual = rowsOf(view.data, width);
+      const expected = rowsOf(expectedData, width);
+      if (!same(actual[0] ?? [], expected[0]) || !same(actual.slice(1).map(csvRow).sort(), expected.slice(1).map(csvRow).sort())) {
+        return fail(`${view.sheet}와 복원 정보가 다릅니다. 웹앱에서 수정한 뒤 다시 저장하세요.`);
+      }
     }
   }
   return session;
 }
 
-function resultSheet(session: WorkSession, legacyDisplay = false): WorkbookSheet {
-  const rows: unknown[][] = [RESULT_HEADER];
+function assignmentSheets(session: WorkSession, legacyDisplay = false): WorkbookSheet[] {
+  const results: unknown[][] = [RESULT_HEADER];
+  const lookup: [number, number, number, string, string, string][] = [];
   for (let classNumber = 1; classNumber <= session.classCount + 1; classNumber++) {
     const classId = classNumber <= session.classCount ? 'class-' + classNumber : null;
     const label = classId === null ? '미배정' : classNumber <= KOREAN_CLASS_LABELS.length ? KOREAN_CLASS_LABELS[classNumber - 1] + '반' : classNumber + '반';
     const members = session.students.filter(s => s.assignedClassId === classId).slice().sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.id.localeCompare(b.id));
-    members.forEach((s, index) => rows.push([s.currentGrade + 1, label, classId === null ? '' : index + 1, s.name, s.currentGrade, s.currentClass, s.currentNumber, s.placementLocked ? (legacyDisplay ? '켜짐' : '고정') : (legacyDisplay ? '꺼짐' : '')]));
+    members.forEach((s, index) => {
+      const number = classId === null ? '' : index + 1;
+      const pin = s.placementLocked ? (legacyDisplay ? '켜짐' : '고정') : (legacyDisplay ? '꺼짐' : '');
+      results.push([s.currentGrade + 1, label, number, s.name, s.currentGrade, s.currentClass, s.currentNumber, pin]);
+      const placement = number === '' ? label : `${label} ${number}번`;
+      lookup.push([s.currentGrade, Number(s.currentClass), s.currentNumber, s.name, placement, remarks(s)]);
+    });
   }
-  return { sheet: '편성결과', data: rows };
+  lookup.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  return [
+    { sheet: '편성결과', data: results },
+    { sheet: LOOKUP_SHEET, data: [LOOKUP_HEADER, ...lookup] },
+  ];
 }
 
 export function sessionSheets(session: WorkSession): WorkbookSheet[] {
@@ -106,7 +126,7 @@ export function sessionSheets(session: WorkSession): WorkbookSheet[] {
   const sheets: WorkbookSheet[] = [
     { sheet: '학생명단', data: [STUDENT_CSV_HEADER, ...session.students.map(s => [
       s.currentGrade, s.currentClass, s.currentNumber, s.name, s.gender === 'M' ? '남' : '여', s.level,
-      studentCategories(s).map(category => categoryNames[category]).filter(Boolean).join(', '),
+      remarks(s),
     ])] },
     { sheet: '배정상태', data: [STATE_HEADER, ...session.students.map(s => [s.currentGrade, s.currentClass, s.currentNumber, s.id, s.assignedClassId === null ? '' : /^class-(\d+)$/.exec(s.assignedClassId)?.[1] ?? fail(), onOff(!!s.placementLocked), s.separationGroup ?? ''])] },
     { sheet: '작업설정', data: [['항목', '값'], ['파일형식', FORMAT], ['버전', 1], ['진급반수', session.classCount], ['지원감축', session.reduction], ['동명이인강조', onOff(session.highlightDuplicates)], ['개인정보가림', onOff(session.privacyMode)]] },
@@ -116,12 +136,12 @@ export function sessionSheets(session: WorkSession): WorkbookSheet[] {
   return sheets;
 }
 
-// A local OOXML writer for the result view and three restoration sheets. Strings are always
+// A local OOXML writer for the two result views and three restoration sheets. Strings are always
 // inline text, never formulas, links, macros, external relationships, or HTML.
 export function buildWorkSessionWorkbook(session: WorkSession): Uint8Array {
   const core = sessionSheets(session);
-  core[2].data[2][1] = 3;
-  const sheets = [resultSheet(session), ...core];
+  core[2].data[2][1] = 4;
+  const sheets = [...assignmentSheets(session), ...core];
   parseWorkSession(sheets);
   const xml = (value: unknown) => {
     const text = String(value);
@@ -137,13 +157,23 @@ export function buildWorkSessionWorkbook(session: WorkSession): Uint8Array {
   put('_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relns}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
   put('xl/workbook.xml', `<workbook xmlns="${ns}" xmlns:r="${relns}"><sheets>` + sheets.map((s, i) => `<sheet name="${xml(s.sheet)}" sheetId="${i + 1}" r:id="rId${i + 1}"${s.sheet === '배정상태' ? ' state="hidden"' : ''}/>`).join('') + '</sheets></workbook>');
   put('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${relns}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + '</Relationships>');
-  const widths = [[12, 12, 12, 18, 12, 12, 12, 18], [8, 8, 8, 18, 16, 16, 66], [8, 8, 8, 40, 12, 18, 18], [22, 30]];
+  const widths = [
+    [12, 12, 12, 18, 12, 12, 12, 18],
+    [16, 16, 16, 20, 18, 44],
+    [8, 8, 8, 18, 16, 16, 66],
+    [8, 8, 8, 40, 12, 18, 18],
+    [22, 30],
+  ];
   sheets.forEach((s, i) => {
     const rows = s.data.map((row, r) => `<row r="${r + 1}">` + row.map((value, c) => {
       const ref = String.fromCharCode(65 + c) + (r + 1);
       return typeof value === 'number' ? `<c r="${ref}"><v>${value}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xml(value ?? '')}</t></is></c>`;
     }).join('') + '</row>').join('');
-    put(`xl/worksheets/sheet${i + 1}.xml`, `<worksheet xmlns="${ns}"><cols>` + widths[i].map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join('') + `</cols><sheetData>${rows}</sheetData></worksheet>`);
+    const columns = widths[i].map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join('');
+    const frozenHeader = s.sheet === LOOKUP_SHEET
+      ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' : '';
+    const filter = s.sheet === LOOKUP_SHEET ? `<autoFilter ref="A1:F${s.data.length}"/>` : '';
+    put(`xl/worksheets/sheet${i + 1}.xml`, `<worksheet xmlns="${ns}">${frozenHeader}<cols>${columns}</cols><sheetData>${rows}</sheetData>${filter}</worksheet>`);
   });
   const bytes = zipSync(files, { level: 6 });
   if (bytes.byteLength > MAX_FILE_BYTES) return fail('저장 파일이 2MB를 초과했습니다. 명단 크기를 확인하세요.');

@@ -17,6 +17,28 @@ const session = (): WorkSession => ({ students: [
 const asFile = (bytes: Uint8Array) => new File([new Uint8Array(bytes).buffer], '반편성_저장.xlsx');
 const normalize = (value: WorkSession) => ({ ...value, students: value.students.map(s => ({ ...s, placementLocked: !!s.placementLocked })) });
 
+function legacyWorkbook(original: WorkSession, version: 1 | 2 | 3) {
+  const zip = unzipSync(buildWorkSessionWorkbook(original));
+  const edit = (path: string, pattern: RegExp, replacement: string) => {
+    zip[path] = strToU8(strFromU8(zip[path]).replace(pattern, replacement));
+  };
+  // Older files have no lookup view. Version 1 also predates the results view.
+  for (const id of version === 1 ? [1, 2] : [2]) {
+    delete zip[`xl/worksheets/sheet${id}.xml`];
+    edit('xl/workbook.xml', new RegExp(`<sheet [^>]*r:id="rId${id}"[^>]*/>`), '');
+    edit('xl/_rels/workbook.xml.rels', new RegExp(`<Relationship Id="rId${id}"[^>]*/>`), '');
+    edit('[Content_Types].xml', new RegExp(`<Override PartName="/xl/worksheets/sheet${id}.xml"[^>]*/>`), '');
+  }
+  edit('xl/worksheets/sheet3.xml', /\/학생선수\)/, ')');
+  edit('xl/worksheets/sheet5.xml', /<c r="B3"><v>4<\/v><\/c>/, `<c r="B3"><v>${version}</v></c>`);
+  if (version === 2) {
+    const path = 'xl/worksheets/sheet1.xml';
+    zip[path] = strToU8(strFromU8(zip[path]).replace(/(<c r="H(\d+)"[^>]*><is><t[^>]*>)([^<]*)(<\/t><\/is><\/c>)/g,
+      (full, before, row, value, after) => Number(row) === 1 ? full : before + (value === '고정' ? '켜짐' : '꺼짐') + after));
+  }
+  return asFile(zipSync(zip));
+}
+
 describe('Excel work session round trip', () => {
   it('restores roster, IDs, assigned and unassigned students, explicit pins and all settings', async () => {
     const original = session();
@@ -49,8 +71,8 @@ describe('Excel work session round trip', () => {
     expect(strFromU8(zip['xl/_rels/workbook.xml.rels'])).not.toContain('TargetMode="External"');
     expect(strFromU8(zip['xl/worksheets/sheet2.xml'])).toContain('&amp;');
     const sheets = await readWorkbook(Buffer.from(bytes));
-    expect(sheets.map(sheet => sheet.sheet)).toEqual(['편성결과', '학생명단', '배정상태', '작업설정']);
-    expect(sheets[1].data[1][3]).toBe(original.students[0].name);
+    expect(sheets.map(sheet => sheet.sheet)).toEqual(['편성결과', '진급반 조회', '학생명단', '배정상태', '작업설정']);
+    expect(sheets[2].data[1][3]).toBe(original.students[0].name);
   });
   it('stores and restores all remarks in the same roster cell', async () => {
     const original = session();
@@ -73,24 +95,35 @@ describe('Excel work session round trip', () => {
       [4, '미배정', null, original.students[2].name, 3, '1', 3, null],
     ]);
   });
-  it('continues to import earlier three-sheet work files', async () => {
-    const original = session();
-    const zip = unzipSync(buildWorkSessionWorkbook(original));
-    zip['xl/worksheets/sheet2.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet2.xml']).replace('/학생선수)', ')'));
-    delete zip['xl/worksheets/sheet1.xml'];
-    zip['xl/workbook.xml'] = strToU8(strFromU8(zip['xl/workbook.xml']).replace(/<sheet name="편성결과"[^>]*\/>/, ''));
-    zip['xl/_rels/workbook.xml.rels'] = strToU8(strFromU8(zip['xl/_rels/workbook.xml.rels']).replace(/<Relationship Id="rId1"[^>]*\/>/, ''));
-    zip['[Content_Types].xml'] = strToU8(strFromU8(zip['[Content_Types].xml']).replace(/<Override PartName="\/xl\/worksheets\/sheet1.xml"[^>]*\/>/, ''));
-    zip['xl/worksheets/sheet4.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet4.xml']).replace('<c r="B3"><v>3</v></c>', '<c r="B3"><v>1</v></c>'));
-    const parsed = await parseAppFile(asFile(zipSync(zip)));
+  it('looks up the same class number by numeric current grade, class and number, even for namesakes', async () => {
+    const original: WorkSession = { ...session(), students: [
+      { ...student(0), name: '박예시', currentClass: '10', assignedClassId: 'class-1', placementLocked: true },
+      { ...student(1), name: '김예시', currentClass: '2', currentNumber: 10, assignedClassId: 'class-1' },
+      { ...student(2), name: '김예시', currentClass: '2', currentNumber: 2, assignedClassId: 'class-1',
+        category: StudentCategory.Twin, additionalCategories: [StudentCategory.Athlete] },
+      { ...student(3), currentGrade: 2, currentClass: '10', assignedClassId: 'class-2' },
+      { ...student(4), currentGrade: 4, category: StudentCategory.TransferOut },
+    ] };
+    const bytes = buildWorkSessionWorkbook(original);
+    const sheets = await readWorkbook(Buffer.from(bytes));
+    expect(sheets[1].data).toEqual([
+      ['현재 학년', '현재 학급', '현재 번호', '이름', '진급반', '비고'],
+      [2, 10, 4, '가상학생3', '나반 1번', null],
+      [3, 2, 2, '김예시', '가반 2번', '쌍둥이, 학생선수'],
+      [3, 2, 10, '김예시', '가반 1번', null],
+      [3, 10, 1, '박예시', '가반 3번', null],
+      [4, 1, 5, '가상학생4', '미배정', '전출'],
+    ]);
+    const xml = strFromU8(unzipSync(bytes)['xl/worksheets/sheet2.xml']);
+    expect(xml).toContain('state="frozen"');
+    expect(xml).toContain('<autoFilter ref="A1:F6"/>');
+    const parsed = await parseAppFile(asFile(bytes));
     if (parsed.kind !== 'session') throw new Error('not a session');
     expect(normalize(parsed.session)).toEqual(normalize(original));
   });
-  it('restores an earlier four-sheet file with the original remark header', async () => {
+  it.each([1, 2, 3] as const)('restores version %i files without the lookup sheet', async version => {
     const original = session();
-    const zip = unzipSync(buildWorkSessionWorkbook(original));
-    zip['xl/worksheets/sheet2.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet2.xml']).replace('/학생선수)', ')'));
-    const parsed = await parseAppFile(asFile(zipSync(zip)));
+    const parsed = await parseAppFile(legacyWorkbook(original, version));
     if (parsed.kind !== 'session') throw new Error('not a session');
     expect(normalize(parsed.session)).toEqual(normalize(original));
   });
@@ -107,15 +140,16 @@ describe('Excel work session round trip', () => {
     expect(sheets[0].data.slice(1).filter(row => row[7] === null)).toHaveLength(2);
     expect(normalize(parseWorkSession(sheets))).toEqual(normalize(original));
   });
-  it('continues to restore earlier result files with on/off pin labels', async () => {
+  it('accepts reordering the lookup rows but detects a changed placement or a missing sheet', async () => {
     const original = session();
-    const zip = unzipSync(buildWorkSessionWorkbook(original));
-    zip['xl/worksheets/sheet4.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet4.xml']).replace('<c r="B3"><v>3</v></c>', '<c r="B3"><v>2</v></c>'));
-    zip['xl/worksheets/sheet1.xml'] = strToU8(strFromU8(zip['xl/worksheets/sheet1.xml']).replace(/(<c r="H(\d+)"[^>]*><is><t[^>]*>)([^<]*)(<\/t><\/is><\/c>)/g,
-      (full, before, row, value, after) => Number(row) === 1 ? full : before + (value === '고정' ? '켜짐' : '꺼짐') + after));
-    const parsed = await parseAppFile(asFile(zipSync(zip)));
-    if (parsed.kind !== 'session') throw new Error('not a session');
-    expect(normalize(parsed.session)).toEqual(normalize(original));
+    const sheets = await readWorkbook(Buffer.from(buildWorkSessionWorkbook(original)));
+    const lookup = sheets[1].data;
+    [lookup[1], lookup[2]] = [lookup[2], lookup[1]];
+    expect(normalize(parseWorkSession(sheets))).toEqual(normalize(original));
+    lookup[1][4] = '가반 99번';
+    expect(() => parseWorkSession(sheets)).toThrow('진급반 조회와 복원 정보');
+    sheets.splice(1, 1);
+    expect(() => parseWorkSession(sheets)).toThrow('작업 파일의 구성');
   });
   it('rejects inconsistent result and restoration sheets instead of silently ignoring edits', async () => {
     const sheets = await readWorkbook(Buffer.from(buildWorkSessionWorkbook(session())));
