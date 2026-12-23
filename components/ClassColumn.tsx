@@ -4,7 +4,7 @@ import { Classroom, Student } from '../types';
 import { StudentCard } from './StudentCard';
 import { ClassStatsPanel } from './ClassStatsPanel';
 import { DUPLICATE_COLORS } from '../constants';
-import { comparePromotionOrder, compareStudentNames } from '../assignmentPolicy';
+import { comparePromotionOrder, compareStudentNames, isRetainedStudent } from '../assignmentPolicy';
 
 interface Props {
   classroom: Classroom;
@@ -24,7 +24,10 @@ export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDup
   const sortedStudents = useMemo(() => {
     // Masked cards must not reveal a student's remarks through their position.
     if (privacyMode) return [...students].sort((a, b) => a.id.localeCompare(b.id));
-    return [...students].sort(classroom.id === 'unassigned' ? compareStudentNames : comparePromotionOrder);
+    if (classroom.id === 'unassigned') return [...students].sort(compareStudentNames);
+    // Keep retained students available for review below all numbered cards.
+    return [...students].sort((a, b) =>
+      Number(isRetainedStudent(a)) - Number(isRetainedStudent(b)) || comparePromotionOrder(a, b));
   }, [students, privacyMode, classroom.id]);
 
   // Calculate duplicates LOCALLY within this class
@@ -85,7 +88,7 @@ export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDup
               privacyMode={privacyMode}
               disabled={disabled}
               onUnlock={onUnlock}
-              classNumber={classroom.id !== 'unassigned' ? index + 1 : undefined}
+              classNumber={!privacyMode && classroom.id !== 'unassigned' && !isRetainedStudent(student) ? index + 1 : undefined}
               duplicateColorIndex={getDuplicateColorIndex(student.name)}
             />
           ))
