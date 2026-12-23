@@ -17,7 +17,7 @@ const session = (): WorkSession => ({ students: [
 const asFile = (bytes: Uint8Array) => new File([new Uint8Array(bytes).buffer], '반편성_저장.xlsx');
 const normalize = (value: WorkSession) => ({ ...value, students: value.students.map(s => ({ ...s, placementLocked: !!s.placementLocked })) });
 
-function legacyWorkbook(original: WorkSession, version: 1 | 2 | 3 | 4 | 5) {
+function legacyWorkbook(original: WorkSession, version: 1 | 2 | 3 | 4 | 5 | 6) {
   const zip = unzipSync(buildWorkSessionWorkbook(original));
   const edit = (path: string, pattern: RegExp, replacement: string) => {
     zip[path] = strToU8(strFromU8(zip[path]).replace(pattern, replacement));
@@ -30,25 +30,39 @@ function legacyWorkbook(original: WorkSession, version: 1 | 2 | 3 | 4 | 5) {
     edit('[Content_Types].xml', new RegExp(`<Override PartName="/xl/worksheets/sheet${id}.xml"[^>]*/>`), '');
   }
   if (version < 4) edit('xl/worksheets/sheet3.xml', /\/학생선수\)/, ')');
-  edit('xl/worksheets/sheet5.xml', /<c r="B3"><v>6<\/v><\/c>/, `<c r="B3"><v>${version}</v></c>`);
-  if (version === 5) {
-    edit('xl/worksheets/sheet1.xml', />1-(\d+)<\/t>/g, '>가-$1</t>');
-  } else if (version >= 2) {
-    const off = version === 2 ? '꺼짐' : '';
-    const rows = [
-      ['진급학년', '진급반', '진급번호', '이름', '현재학년', '현재학급', '현재번호', '우선배치고정'],
-      [4, '나반', 1, original.students[1].name, 3, '1', 2, off],
-      [4, '마반', 1, original.students[0].name, 3, '1', 1, version === 2 ? '켜짐' : '고정'],
-      [4, '미배정', '', original.students[2].name, 3, '1', 3, off],
-    ];
+  edit('xl/worksheets/sheet5.xml', /<c r="B3"><v>7<\/v><\/c>/, `<c r="B3"><v>${version}</v></c>`);
+  const writeRows = (sheet: number, rows: (string | number)[][]) => {
     const data = rows.map((row, r) => `<row r="${r + 1}">` + row.map((value, c) => {
       const text = String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       return `<c r="${'ABCDEFGH'[c]}${r + 1}" t="inlineStr"><is><t>${text}</t></is></c>`;
     }).join('') + '</row>').join('');
-    edit('xl/worksheets/sheet1.xml', /<sheetData>.*<\/sheetData>/, `<sheetData>${data}</sheetData>`);
+    edit(`xl/worksheets/sheet${sheet}.xml`, /<sheetData>.*<\/sheetData>/, `<sheetData>${data}</sheetData>`);
+  };
+  const [first, second, third] = original.students;
+  if (version >= 5) {
+    const origin = version === 5 ? '가' : '1';
+    writeRows(1, [
+      ['진급학년', '진급반', '이름', '현재학년', '현재학급-번호', '우선배치고정'],
+      [4, '나-1', second.name, 3, origin + '-2', ''],
+      [4, '마-1', first.name, 3, origin + '-1', '고정'],
+      [4, '미배정', third.name, 3, origin + '-3', ''],
+    ]);
+  } else if (version >= 2) {
+    const off = version === 2 ? '꺼짐' : '';
+    writeRows(1, [
+      ['진급학년', '진급반', '진급번호', '이름', '현재학년', '현재학급', '현재번호', '우선배치고정'],
+      [4, '나반', 1, second.name, 3, '1', 2, off],
+      [4, '마반', 1, first.name, 3, '1', 1, version === 2 ? '켜짐' : '고정'],
+      [4, '미배정', '', third.name, 3, '1', 3, off],
+    ]);
   }
-  if (version === 4) {
-    edit('xl/worksheets/sheet2.xml', />([나마])-1<\/t>/g, '>$1반 1번</t>');
+  if (version >= 4) {
+    writeRows(2, [
+      ['현재 학년', '현재 학급', '현재 번호', '이름', '진급반', '비고'],
+      [3, 1, 1, first.name, version === 4 ? '마반 1번' : '마-1', ''],
+      [3, 1, 2, second.name, version === 4 ? '나반 1번' : '나-1', '도움'],
+      [3, 1, 3, third.name, '미배정', '전출'],
+    ]);
   }
   return asFile(zipSync(zip));
 }
@@ -103,24 +117,24 @@ describe('Excel work session round trip', () => {
     const original = session();
     const sheets = await readWorkbook(Buffer.from(buildWorkSessionWorkbook(original)));
     expect(sheets[0].data).toEqual([
-      ['진급학년', '진급반', '이름', '현재학년', '현재학급-번호', '우선배치고정'],
-      [4, '나-1', original.students[1].name, 3, '1-2', null],
-      [4, '마-1', original.students[0].name, 3, '1-1', '고정'],
-      [4, '미배정', original.students[2].name, 3, '1-3', null],
+      ['진급학년', '진급반', '진급번호', '이름', '현재학년', '현재학급-번호', '우선배치고정'],
+      [4, '나반', 1, original.students[1].name, 3, '1-2', null],
+      [4, '마반', 1, original.students[0].name, 3, '1-1', '고정'],
+      [4, '미배정', null, original.students[2].name, 3, '1-3', null],
     ]);
   });
-  it('keeps multi-digit class and student numbers as text and restores the original numbers', async () => {
+  it('keeps current positions as text and promotion numbers numeric for double-digit classes', async () => {
     const original = { ...session(), classCount: 11, students: Array.from({ length: 12 }, (_, i) => ({
       ...student(i), currentClass: '11', currentNumber: i + 1, assignedClassId: 'class-11',
     })) };
     const bytes = buildWorkSessionWorkbook(original);
     const sheets = await readWorkbook(Buffer.from(bytes));
-    expect(sheets[0].data[12][1]).toBe('11-12');
-    expect(sheets[0].data.slice(1).map(row => row[4])).toContain('11-3');
+    expect(sheets[0].data[12].slice(1, 3)).toEqual(['11반', 12]);
+    expect(sheets[0].data.slice(1).map(row => row[5])).toContain('11-3');
     expect(sheets[1].data[3].slice(0, 3)).toEqual([3, 11, 3]);
-    expect(sheets[1].data.slice(1).map(row => row[4])).toContain('11-12');
+    expect(sheets[1].data.slice(1).map(row => row.slice(4, 6))).toContainEqual(['11반', 12]);
     expect(normalize(parseWorkSession(sheets))).toEqual(normalize(original));
-    sheets[0].data[1][4] = '2-5';
+    sheets[0].data[1][5] = '2-5';
     expect(() => parseWorkSession(sheets)).toThrow('편성결과와 복원 정보');
   });
   it('looks up the same class number by numeric current grade, class and number, even for namesakes', async () => {
@@ -134,34 +148,45 @@ describe('Excel work session round trip', () => {
     ] };
     const bytes = buildWorkSessionWorkbook(original);
     const sheets = await readWorkbook(Buffer.from(bytes));
-    expect(sheets[0].data.slice(1).map(row => [row[4], row[1]])).toEqual([
-      ['2-10', '가-1'], ['2-2', '가-2'], ['10-1', '가-3'], ['10-4', '나-1'], ['1-5', '미배정'],
+    expect(sheets[0].data.slice(1).map(row => [row[5], row[1], row[2]])).toEqual([
+      ['2-10', '가반', 1], ['2-2', '가반', 2], ['10-1', '가반', 3], ['10-4', '나반', 1], ['1-5', '미배정', null],
     ]);
     expect(sheets[1].data).toEqual([
-      ['현재 학년', '현재 학급', '현재 번호', '이름', '진급반', '비고'],
-      [2, 10, 4, '가상학생3', '나-1', null],
-      [3, 2, 2, '김예시', '가-2', '쌍둥이, 학생선수'],
-      [3, 2, 10, '김예시', '가-1', null],
-      [3, 10, 1, '박예시', '가-3', null],
-      [4, 1, 5, '가상학생4', '미배정', '전출'],
+      ['현재 학년', '현재 학급', '현재 번호', '이름', '진급반', '진급번호', '비고'],
+      [2, 10, 4, '가상학생3', '나반', 1, null],
+      [3, 2, 2, '김예시', '가반', 2, '쌍둥이, 학생선수'],
+      [3, 2, 10, '김예시', '가반', 1, null],
+      [3, 10, 1, '박예시', '가반', 3, null],
+      [4, 1, 5, '가상학생4', '미배정', null, '전출'],
     ]);
     const xml = strFromU8(unzipSync(bytes)['xl/worksheets/sheet2.xml']);
     expect(xml).toContain('state="frozen"');
-    expect(xml).toContain('<autoFilter ref="A1:F6"/>');
+    expect(xml).toContain('<autoFilter ref="A1:G6"/>');
     const parsed = await parseAppFile(asFile(bytes));
     if (parsed.kind !== 'session') throw new Error('not a session');
     expect(normalize(parsed.session)).toEqual(normalize(original));
   });
-  it.each([1, 2, 3, 4, 5] as const)('restores version %i files and upgrades both views on save', async version => {
+  it.each([1, 2, 3, 4, 5, 6] as const)('restores version %i files and upgrades both views on save', async version => {
     const original = session();
     const parsed = await parseAppFile(legacyWorkbook(original, version));
     if (parsed.kind !== 'session') throw new Error('not a session');
     expect(normalize(parsed.session)).toEqual(normalize(original));
-    const sheets = await readWorkbook(Buffer.from(buildWorkSessionWorkbook(parsed.session)));
-    expect(sheets[0].data[1][1]).toBe('나-1');
-    expect(sheets[0].data[1][4]).toBe('1-2');
-    expect(sheets[1].data[2][4]).toBe('나-1');
-    expect(sheets[4].data[2][1]).toBe(6);
+    const saved = buildWorkSessionWorkbook(parsed.session);
+    const sheets = await readWorkbook(Buffer.from(saved));
+    expect(sheets[0].data[1].slice(1, 3)).toEqual(['나반', 1]);
+    expect(sheets[0].data[1][5]).toBe('1-2');
+    expect(sheets[1].data[2].slice(4)).toEqual(['나반', 1, '도움']);
+    expect(sheets[4].data[2][1]).toBe(7);
+    const reopened = await parseAppFile(asFile(saved));
+    if (reopened.kind !== 'session') throw new Error('not a session');
+    expect(normalize(reopened.session)).toEqual(normalize(original));
+  });
+  it.each([3, 4, 5, 6] as const)('rejects altered promotion numbers in version %i before upgrading', async version => {
+    const file = legacyWorkbook(session(), version);
+    const sheets = await readWorkbook(Buffer.from(await file.arrayBuffer()));
+    if (version === 3) sheets[0].data[1][2] = 99;
+    else sheets[1].data[1][4] = version === 4 ? '마반 99번' : '마-99';
+    expect(() => parseWorkSession(sheets)).toThrow('복원 정보가 다릅니다');
   });
   it('keeps restoration data in a hidden sheet while retaining every student in the visible results', async () => {
     const original = session();
@@ -172,8 +197,8 @@ describe('Excel work session round trip', () => {
     expect(workbook).not.toMatch(/<sheet name="편성결과"[^>]*state="hidden"/);
     const sheets = await readWorkbook(Buffer.from(bytes));
     expect(sheets[0].data.slice(1)).toHaveLength(3);
-    expect(sheets[0].data.slice(1).filter(row => row[5] === '고정')).toHaveLength(1);
-    expect(sheets[0].data.slice(1).filter(row => row[5] === null)).toHaveLength(2);
+    expect(sheets[0].data.slice(1).filter(row => row[6] === '고정')).toHaveLength(1);
+    expect(sheets[0].data.slice(1).filter(row => row[6] === null)).toHaveLength(2);
     expect(normalize(parseWorkSession(sheets))).toEqual(normalize(original));
   });
   it('accepts reordering the lookup rows but detects a changed placement or a missing sheet', async () => {
@@ -182,14 +207,14 @@ describe('Excel work session round trip', () => {
     const lookup = sheets[1].data;
     [lookup[1], lookup[2]] = [lookup[2], lookup[1]];
     expect(normalize(parseWorkSession(sheets))).toEqual(normalize(original));
-    lookup[1][4] = '가-99';
+    lookup[1][5] = 99;
     expect(() => parseWorkSession(sheets)).toThrow('진급반 조회와 복원 정보');
     sheets.splice(1, 1);
     expect(() => parseWorkSession(sheets)).toThrow('작업 파일의 구성');
   });
   it('rejects inconsistent result and restoration sheets instead of silently ignoring edits', async () => {
     const sheets = await readWorkbook(Buffer.from(buildWorkSessionWorkbook(session())));
-    sheets[0].data[1][1] = '가-1';
+    sheets[0].data[1][1] = '가반';
     expect(() => parseWorkSession(sheets)).toThrow('편성결과와 복원 정보');
   });
   it('can save and resume a completely unassigned draft', async () => {

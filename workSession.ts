@@ -15,11 +15,14 @@ export interface WorkbookSheet { sheet: string; data: unknown[][] }
 export const SESSION_SHEETS = ['학생명단', '배정상태', '작업설정'];
 const STATE_HEADER = ['학년', '학급', '번호', '학생코드', '진급반', '우선배치고정', '분리그룹'];
 const SETTING_NAMES = ['파일형식', '버전', '진급반수', '지원감축', '동명이인강조', '개인정보가림'];
-const WORKBOOK_VERSION = '6';
-const RESULT_HEADER = ['진급학년', '진급반', '이름', '현재학년', '현재학급-번호', '우선배치고정'];
+const WORKBOOK_VERSION = '7';
+const RESULT_HEADER = ['진급학년', '진급반', '진급번호', '이름', '현재학년', '현재학급-번호', '우선배치고정'];
+const COMPACT_RESULT_HEADER = ['진급학년', '진급반', '이름', '현재학년', '현재학급-번호', '우선배치고정'];
 const LEGACY_RESULT_HEADER = ['진급학년', '진급반', '진급번호', '이름', '현재학년', '현재학급', '현재번호', '우선배치고정'];
 const LOOKUP_SHEET = '진급반 조회';
-const LOOKUP_HEADER = ['현재 학년', '현재 학급', '현재 번호', '이름', '진급반', '비고'];
+const LOOKUP_HEADER = ['현재 학년', '현재 학급', '현재 번호', '이름', '진급반', '진급번호', '비고'];
+const LEGACY_LOOKUP_HEADER = ['현재 학년', '현재 학급', '현재 번호', '이름', '진급반', '비고'];
+const hasLookup = (version: string) => Number(version) >= 4;
 const FORMAT = 'ClassMixer 작업저장';
 const categoryNames: Record<StudentCategory, string> = {
   NORMAL: '', TWIN: '쌍둥이', LEARNING_DIFF: '학습', SPECIAL_ED: '도움', TRANSFER_OUT: '전출',
@@ -57,8 +60,8 @@ export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
   if (settings.length !== SETTING_NAMES.length + 1 || !same(settings[0], ['항목', '값']) ||
       !same(settings.slice(1).map(row => row[0]), SETTING_NAMES) || settings[1][1] !== FORMAT) return fail();
   const version = settings[2][1];
-  if (!['1', '2', '3', '4', '5', WORKBOOK_VERSION].includes(version)) return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
-  const expectedNames = version === '1' ? [] : ['2', '3'].includes(version) ? ['편성결과'] : ['편성결과', LOOKUP_SHEET];
+  if (!['1', '2', '3', '4', '5', '6', WORKBOOK_VERSION].includes(version)) return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
+  const expectedNames = version === '1' ? [] : hasLookup(version) ? ['편성결과', LOOKUP_SHEET] : ['편성결과'];
   if (!same(views.map(({ sheet }) => sheet), expectedNames)) return fail();
   const classCount = integer(settings[3][1], 2, 30);
   const reduction = integer(settings[4][1], 0, 10);
@@ -103,34 +106,34 @@ export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
 const classLabel = (classNumber: number) => KOREAN_CLASS_LABELS[classNumber - 1] ?? String(classNumber);
 
 function assignmentSheets(session: WorkSession, version = WORKBOOK_VERSION): WorkbookSheet[] {
-  const compact = version === '5' || version === WORKBOOK_VERSION;
-  const results: unknown[][] = [compact ? RESULT_HEADER : LEGACY_RESULT_HEADER];
-  const lookup: [number, number, number, string, string, string][] = [];
+  // Recreate old layouts only to validate an import. New downloads always use the current layout.
+  const compact = version === '5' || version === '6';
+  const separateOrigin = ['2', '3', '4'].includes(version);
+  const includeLookup = hasLookup(version);
+  const results: unknown[][] = [separateOrigin ? LEGACY_RESULT_HEADER : compact ? COMPACT_RESULT_HEADER : RESULT_HEADER];
+  const lookup: [number, number, number, ...(number | string)[]][] = [];
   for (let classNumber = 1; classNumber <= session.classCount + 1; classNumber++) {
     const classId = classNumber <= session.classCount ? 'class-' + classNumber : null;
+    const label = classId ? classLabel(classNumber) + '반' : '미배정';
     const members = session.students.filter(s => s.assignedClassId === classId).slice().sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.id.localeCompare(b.id));
     members.forEach((s, index) => {
-      const number = index + 1;
+      const number = classId ? index + 1 : '';
       const pin = version === '2' ? (s.placementLocked ? '켜짐' : '꺼짐') : (s.placementLocked ? '고정' : '');
-      let placement = '미배정';
-      if (compact) {
-        if (classId) placement = `${classLabel(classNumber)}-${number}`;
-        // Only version 5 used Korean class labels for the current class as well.
-        const origin = version === '5' ? classLabel(Number(s.currentClass)) : s.currentClass;
-        results.push([s.currentGrade + 1, placement, s.name, s.currentGrade, `${origin}-${s.currentNumber}`, pin]);
-      } else {
-        // Versions 2–4 used separate class and number columns. Validate them as originally saved.
-        const label = classId ? classLabel(classNumber) + '반' : '미배정';
-        if (classId) placement = `${label} ${number}번`;
-        results.push([s.currentGrade + 1, label, classId ? number : '', s.name, s.currentGrade, s.currentClass, s.currentNumber, pin]);
+      const currentClass = version === '5' ? classLabel(Number(s.currentClass)) : s.currentClass;
+      const origin = separateOrigin ? [s.currentClass, s.currentNumber] : [`${currentClass}-${s.currentNumber}`];
+      const promotion = compact ? [classId ? `${classLabel(classNumber)}-${number}` : label] : [label, number];
+      results.push([s.currentGrade + 1, ...promotion, s.name, s.currentGrade, ...origin, pin]);
+      if (includeLookup) {
+        const lookupPromotion = version === '4' ? [classId ? `${label} ${number}번` : label] : promotion;
+        lookup.push([s.currentGrade, Number(s.currentClass), s.currentNumber, s.name, ...lookupPromotion, remarks(s)]);
       }
-      lookup.push([s.currentGrade, Number(s.currentClass), s.currentNumber, s.name, placement, remarks(s)]);
     });
   }
+  if (!includeLookup) return [{ sheet: '편성결과', data: results }];
   lookup.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   return [
     { sheet: '편성결과', data: results },
-    { sheet: LOOKUP_SHEET, data: [LOOKUP_HEADER, ...lookup] },
+    { sheet: LOOKUP_SHEET, data: [version === WORKBOOK_VERSION ? LOOKUP_HEADER : LEGACY_LOOKUP_HEADER, ...lookup] },
   ];
 }
 
@@ -172,8 +175,8 @@ export function buildWorkSessionWorkbook(session: WorkSession): Uint8Array {
   put('xl/workbook.xml', `<workbook xmlns="${ns}" xmlns:r="${relns}"><sheets>` + sheets.map((s, i) => `<sheet name="${xml(s.sheet)}" sheetId="${i + 1}" r:id="rId${i + 1}"${s.sheet === '배정상태' ? ' state="hidden"' : ''}/>`).join('') + '</sheets></workbook>');
   put('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${relns}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + '</Relationships>');
   const widths = [
-    [12, 14, 20, 12, 18, 18],
-    [16, 16, 16, 20, 18, 44],
+    [12, 14, 14, 20, 12, 18, 18],
+    [16, 16, 16, 20, 14, 16, 44],
     [8, 8, 8, 18, 16, 16, 66],
     [8, 8, 8, 40, 12, 18, 18],
     [22, 30],
@@ -186,7 +189,7 @@ export function buildWorkSessionWorkbook(session: WorkSession): Uint8Array {
     const columns = widths[i].map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join('');
     const frozenHeader = s.sheet === LOOKUP_SHEET
       ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' : '';
-    const filter = s.sheet === LOOKUP_SHEET ? `<autoFilter ref="A1:F${s.data.length}"/>` : '';
+    const filter = s.sheet === LOOKUP_SHEET ? `<autoFilter ref="A1:G${s.data.length}"/>` : '';
     put(`xl/worksheets/sheet${i + 1}.xml`, `<worksheet xmlns="${ns}">${frozenHeader}<cols>${columns}</cols><sheetData>${rows}</sheetData>${filter}</worksheet>`);
   });
   const bytes = zipSync(files, { level: 6 });
