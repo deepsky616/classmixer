@@ -14,6 +14,17 @@ export const studentCategories = (student: Student): StudentCategory[] =>
   [student.category, ...(student.additionalCategories ?? [])];
 export const isCountedStudent = (student: Student): boolean =>
   !EXCLUDED_CATEGORIES.some(category => hasCategory(student, category));
+
+// Retention affects headcounts but, on its own, does not change roll number order.
+const receivesLastNumber = (student: Student) =>
+  hasCategory(student, StudentCategory.TransferOut) ||
+  hasCategory(student, StudentCategory.Deferral) ||
+  hasCategory(student, StudentCategory.Exemption);
+export const compareStudentNames = (a: Student, b: Student) =>
+  a.name.localeCompare(b.name, 'ko') || a.id.localeCompare(b.id);
+export const comparePromotionOrder = (a: Student, b: Student) =>
+  Number(receivesLastNumber(a)) - Number(receivesLastNumber(b)) || compareStudentNames(a, b);
+
 export const isBalancedRemark = (student: Student): boolean =>
   isCountedStudent(student) && BALANCED_REMARK_CATEGORIES.some(category => hasCategory(student, category));
 export const originClassKey = (student: Pick<Student, 'currentGrade' | 'currentClass'>): string => `${student.currentGrade}:${student.currentClass}`;
