@@ -174,7 +174,7 @@ const App: React.FC = () => {
         setPrivacyMode(session.privacyMode);
         const assigned = session.students.filter(s => s.assignedClassId).length;
         const locked = session.students.filter(s => s.placementLocked).length;
-        setStatus(`작업을 복원했습니다. 전체 ${session.students.length}명 · 배정 ${assigned}명 · 고정 ${locked}명. 저장한 상태에서 이어서 작업하세요.`);
+        setStatus(`작업을 복원했습니다. 전체 ${session.students.length}명 · 배정 ${assigned}명 · 고정 ${locked}명. ‘저장·다운로드’를 누르면 현재 배정 그대로 최신 엑셀 양식으로 저장됩니다.`);
       } else {
         const pinnedError = lockedPlacementError(parsed.students, classrooms);
         if (pinnedError) throw new Error(pinnedError);
@@ -387,7 +387,7 @@ const App: React.FC = () => {
         <div className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4">
           <div className="flex justify-between items-center"><h2 id="save-title" className="text-xl font-bold">엑셀 저장·다운로드</h2>
             <button aria-label="저장·다운로드 닫기" onClick={() => { setShowSave(false); setSaveAcknowledged(false); }}><X /></button></div>
-          <p className="text-sm">미배정 학생을 포함해 {students.length}명의 편성결과와 작업 설정을 저장합니다. ‘편성결과’에서는 현재 1반 3번을 ‘1-3’, 진급 나반 5번을 ‘나-5’로 표시합니다. ‘진급반 조회’에서는 현재 학년·학급·번호로 찾을 수 있습니다. 같은 파일을 다시 불러오면 이어서 작업할 수 있습니다.</p>
+          <p className="text-sm">미배정 학생을 포함해 {students.length}명의 편성결과와 작업 설정을 저장합니다. ‘편성결과’와 ‘진급반 조회’에서 진급반과 진급번호를 각각 별도 열에 표시합니다. 이전에 저장한 파일도 현재 배정을 유지한 채 최신 양식으로 저장됩니다.</p>
           {!quota.satisfied && <p className="text-sm text-amber-900">현재 0순위 인원 조건을 충족하지 않아 검토 중인 초안으로 저장합니다. 최종 편성 전에 자동 분반과 인원 검증을 완료하세요.</p>}
           <p className="text-sm bg-amber-50 text-amber-900 p-3 rounded-lg">작업 파일은 암호화되지 않은 엑셀 파일이며 가림을 켜도 실명이 포함됩니다. 학교가 정한 안전한 위치에 보관하세요. 파일은 서버로 전송하지 않습니다.</p>
           <label className="flex gap-2 text-sm"><input type="checkbox" checked={saveAcknowledged} onChange={e => setSaveAcknowledged(e.target.checked)} />개인정보가 포함된 작업 파일을 안전하게 보관하겠습니다.</label>
@@ -407,7 +407,8 @@ const App: React.FC = () => {
             <li>자동 분반은 설정창이나 CSV에서 우선 배치로 지정한 학생만 고정합니다. 나머지 학생은 고정 표시 없이 배정됩니다. 일반 카드 드래그는 고정하지 않습니다. 고정된 학생을 옮기려면 먼저 고정을 해제하세요.</li>
             <li>가림을 해제해 상세 검증과 반별 현황을 확인합니다. 카드를 드래그해 수동 조정할 수 있습니다.</li>
             <li>쌍둥이 등 함께 배정하면 안 되는 학생은 담당자가 관계를 확인하고 서로 다른 반에 우선 배치하세요. 조건이 충돌하면 검증 경고가 표시됩니다.</li>
-            <li>‘저장·다운로드’로 받은 엑셀의 ‘편성결과’ 탭에서 현재 학급과 번호를 ‘1-3’처럼 확인하세요. ‘진급반 조회’는 현재 학년·학급·번호 순으로 정렬됩니다. 두 탭 모두 진급 가반 3번을 ‘가-3’으로 표시합니다. ‘파일 불러오기’로 명단·배정·고정·설정을 복원할 수 있습니다. 원본과 저장 파일은 안전하게 관리하세요.</li>
+            <li>‘편성결과’ 탭에서 현재 학급과 번호를 ‘1-3’처럼 확인하세요. ‘진급반 조회’는 현재 학년·학급·번호 순으로 정렬됩니다. 두 탭 모두 진급 가반 3번은 ‘진급반’에 ‘가반’, ‘진급번호’에 숫자 3으로 표시됩니다.</li>
+            <li>이전 버전에서 저장한 엑셀은 ‘파일 불러오기’로 명단·배정·고정·설정을 복원하세요. 다시 분반할 필요 없이 ‘저장·다운로드’를 누르면 최신 양식으로 저장됩니다. 원본과 저장 파일은 안전하게 관리하세요.</li>
           </ol>
           <p className="text-sm text-slate-600">기존 버전에서 입력한 API 키는 더 이상 사용하지 않으며 저장소에서 삭제를 시도합니다. 이미 노출되었을 수 있는 키는 발급처에서 폐기·재발급하세요.</p>
         </div>
