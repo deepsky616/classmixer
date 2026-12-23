@@ -67,14 +67,17 @@ describe('screen disclosure', () => {
     const roster = [
       { ...student, id: 'a', name: '가예시', additionalCategories: [StudentCategory.TransferOut] },
       { ...student, id: 'b', name: '하예시', currentNumber: 24 },
+      { ...student, id: 'c', name: '나예시', currentNumber: 25, additionalCategories: [StudentCategory.Retention] },
     ];
     const column = (masked: boolean) => renderToStaticMarkup(
       <ClassColumn classroom={classes[0]} students={roster} highlightDuplicates privacyMode={masked} />,
     );
-    expect(column(false)).toMatch(/1\. 하예시.*2\. 가예시/s);
+    expect(column(false)).toMatch(/1\. 하예시.*2\. 가예시.*나예시/s);
+    expect(column(false)).not.toContain('. 나예시');
     expect(column(true)).toMatch(/학생-a.*학생-b/s);
     expect(buildResultCSV(roster, classes, 'internal')).toContain('"1","하예시"\r\n"4","가반","2","가예시"');
     expect(buildResultCSV(roster, classes, 'code')).toMatch(/학생-a.*학생-b/s);
+    expect(buildResultCSV(roster, classes, 'internal')).not.toContain('나예시');
   });
 });
 

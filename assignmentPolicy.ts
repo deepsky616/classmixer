@@ -15,7 +15,7 @@ export const studentCategories = (student: Student): StudentCategory[] =>
 export const isCountedStudent = (student: Student): boolean =>
   !EXCLUDED_CATEGORIES.some(category => hasCategory(student, category));
 
-// Retention affects headcounts but, on its own, does not change roll number order.
+export const isRetainedStudent = (student: Student) => hasCategory(student, StudentCategory.Retention);
 const receivesLastNumber = (student: Student) =>
   hasCategory(student, StudentCategory.TransferOut) ||
   hasCategory(student, StudentCategory.Deferral) ||

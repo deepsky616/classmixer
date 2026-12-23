@@ -1,6 +1,6 @@
 import type { Classroom, Student } from './types';
 import { CATEGORY_CONFIG } from './constants';
-import { BALANCED_REMARK_CATEGORIES, comparePromotionOrder, compareStudentNames, hasCategory, isBalancedRemark, isCountedStudent, originClassKey } from './assignmentPolicy';
+import { BALANCED_REMARK_CATEGORIES, comparePromotionOrder, compareStudentNames, hasCategory, isBalancedRemark, isCountedStudent, isRetainedStudent, originClassKey } from './assignmentPolicy';
 import { StudentCategory } from './types';
 import { lockedPlacementError } from './placements';
 import { supportQuotaStatus } from './supportQuota';
@@ -34,7 +34,7 @@ export function buildResultCSV(students: Student[], classrooms: Classroom[], mod
     ? [['학생코드', '진급학년', '진급반']]
     : [['진급학년', '진급반', '진급번호', '이름']];
   for (const classroom of [...classrooms, { id: null, name: '미배정' }]) {
-    const members = students.filter(s => s.assignedClassId === classroom.id);
+    const members = students.filter(s => s.assignedClassId === classroom.id && !isRetainedStudent(s));
     if (mode === 'code') members.sort((a, b) => a.id.localeCompare(b.id));
     else members.sort(classroom.id ? comparePromotionOrder : compareStudentNames);
     members.forEach((student, index) => {
