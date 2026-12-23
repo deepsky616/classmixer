@@ -15,7 +15,7 @@ export interface WorkbookSheet { sheet: string; data: unknown[][] }
 export const SESSION_SHEETS = ['학생명단', '배정상태', '작업설정'];
 const STATE_HEADER = ['학년', '학급', '번호', '학생코드', '진급반', '우선배치고정', '분리그룹'];
 const SETTING_NAMES = ['파일형식', '버전', '진급반수', '지원감축', '동명이인강조', '개인정보가림'];
-const WORKBOOK_VERSION = '5';
+const WORKBOOK_VERSION = '6';
 const RESULT_HEADER = ['진급학년', '진급반', '이름', '현재학년', '현재학급-번호', '우선배치고정'];
 const LEGACY_RESULT_HEADER = ['진급학년', '진급반', '진급번호', '이름', '현재학년', '현재학급', '현재번호', '우선배치고정'];
 const LOOKUP_SHEET = '진급반 조회';
@@ -57,7 +57,7 @@ export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
   if (settings.length !== SETTING_NAMES.length + 1 || !same(settings[0], ['항목', '값']) ||
       !same(settings.slice(1).map(row => row[0]), SETTING_NAMES) || settings[1][1] !== FORMAT) return fail();
   const version = settings[2][1];
-  if (!['1', '2', '3', '4', WORKBOOK_VERSION].includes(version)) return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
+  if (!['1', '2', '3', '4', '5', WORKBOOK_VERSION].includes(version)) return fail('지원하지 않는 작업 파일 버전입니다. 파일을 만든 앱 버전을 확인하세요.');
   const expectedNames = version === '1' ? [] : ['2', '3'].includes(version) ? ['편성결과'] : ['편성결과', LOOKUP_SHEET];
   if (!same(views.map(({ sheet }) => sheet), expectedNames)) return fail();
   const classCount = integer(settings[3][1], 2, 30);
@@ -101,10 +101,9 @@ export function parseWorkSession(sheets: WorkbookSheet[]): WorkSession {
 }
 
 const classLabel = (classNumber: number) => KOREAN_CLASS_LABELS[classNumber - 1] ?? String(classNumber);
-const classAndNumber = (classNumber: number, number: number) => `${classLabel(classNumber)}-${number}`;
 
 function assignmentSheets(session: WorkSession, version = WORKBOOK_VERSION): WorkbookSheet[] {
-  const compact = version === WORKBOOK_VERSION;
+  const compact = version === '5' || version === WORKBOOK_VERSION;
   const results: unknown[][] = [compact ? RESULT_HEADER : LEGACY_RESULT_HEADER];
   const lookup: [number, number, number, string, string, string][] = [];
   for (let classNumber = 1; classNumber <= session.classCount + 1; classNumber++) {
@@ -115,9 +114,10 @@ function assignmentSheets(session: WorkSession, version = WORKBOOK_VERSION): Wor
       const pin = version === '2' ? (s.placementLocked ? '켜짐' : '꺼짐') : (s.placementLocked ? '고정' : '');
       let placement = '미배정';
       if (compact) {
-        if (classId) placement = classAndNumber(classNumber, number);
-        const origin = classAndNumber(Number(s.currentClass), s.currentNumber);
-        results.push([s.currentGrade + 1, placement, s.name, s.currentGrade, origin, pin]);
+        if (classId) placement = `${classLabel(classNumber)}-${number}`;
+        // Only version 5 used Korean class labels for the current class as well.
+        const origin = version === '5' ? classLabel(Number(s.currentClass)) : s.currentClass;
+        results.push([s.currentGrade + 1, placement, s.name, s.currentGrade, `${origin}-${s.currentNumber}`, pin]);
       } else {
         // Versions 2–4 used separate class and number columns. Validate them as originally saved.
         const label = classId ? classLabel(classNumber) + '반' : '미배정';
