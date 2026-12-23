@@ -387,7 +387,7 @@ const App: React.FC = () => {
         <div className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4">
           <div className="flex justify-between items-center"><h2 id="save-title" className="text-xl font-bold">엑셀 저장·다운로드</h2>
             <button aria-label="저장·다운로드 닫기" onClick={() => { setShowSave(false); setSaveAcknowledged(false); }}><X /></button></div>
-          <p className="text-sm">미배정 학생을 포함해 {students.length}명의 편성결과와 작업 설정을 저장합니다. ‘편성결과’와 ‘진급반 조회’에는 이름 바로 옆에 성별이 표시됩니다. 진급반과 진급번호는 별도 열에서 확인할 수 있습니다. 이전에 저장한 파일도 현재 배정을 유지한 채 최신 양식으로 저장됩니다.</p>
+          <p className="text-sm">미배정 학생을 포함해 {students.length}명의 편성결과와 작업 설정을 저장합니다. ‘편성결과’에서 ‘우선배치고정’ 왼쪽에 비고를 표시합니다. 각 반에서 전출·유예·면제 학생에게 다른 학생들 다음으로 번호를 매기므로 이전 파일과 진급번호가 달라질 수 있습니다.</p>
           {!quota.satisfied && <p className="text-sm text-amber-900">현재 0순위 인원 조건을 충족하지 않아 검토 중인 초안으로 저장합니다. 최종 편성 전에 자동 분반과 인원 검증을 완료하세요.</p>}
           <p className="text-sm bg-amber-50 text-amber-900 p-3 rounded-lg">작업 파일은 암호화되지 않은 엑셀 파일이며 가림을 켜도 실명이 포함됩니다. 학교가 정한 안전한 위치에 보관하세요. 파일은 서버로 전송하지 않습니다.</p>
           <label className="flex gap-2 text-sm"><input type="checkbox" checked={saveAcknowledged} onChange={e => setSaveAcknowledged(e.target.checked)} />개인정보가 포함된 작업 파일을 안전하게 보관하겠습니다.</label>
@@ -407,7 +407,8 @@ const App: React.FC = () => {
             <li>자동 분반은 설정창이나 CSV에서 우선 배치로 지정한 학생만 고정합니다. 나머지 학생은 고정 표시 없이 배정됩니다. 일반 카드 드래그는 고정하지 않습니다. 고정된 학생을 옮기려면 먼저 고정을 해제하세요.</li>
             <li>가림을 해제해 상세 검증과 반별 현황을 확인합니다. 카드를 드래그해 수동 조정할 수 있습니다.</li>
             <li>쌍둥이 등 함께 배정하면 안 되는 학생은 담당자가 관계를 확인하고 서로 다른 반에 우선 배치하세요. 조건이 충돌하면 검증 경고가 표시됩니다.</li>
-            <li>‘편성결과’ 탭에서 현재 학급과 번호를 ‘1-3’처럼 확인하세요. ‘진급반 조회’는 현재 학년·학급·번호 순으로 정렬됩니다. 두 탭 모두 가반 3번 학생은 ‘진급반’에 ‘가’, ‘진급번호’에 숫자 3으로 표시됩니다.</li>
+            <li>‘편성결과’에는 현재 학급과 번호가 ‘1-3’처럼 표시됩니다. ‘진급반 조회’는 현재 학년·학급·번호 순으로 정렬됩니다. 두 탭 모두 진급반은 ‘가’, 진급번호는 ‘3’처럼 따로 표시합니다.</li>
+            <li>각 진급반에서 전출·유예·면제 중 하나라도 비고에 있는 학생은 마지막에 번호를 받습니다. 나머지 학생과 뒷번호를 받는 학생은 각각 이름의 가나다순으로 정렬합니다.</li>
             <li>이전 버전에서 저장한 엑셀은 ‘파일 불러오기’로 명단·배정·고정·설정을 복원하세요. 다시 분반할 필요 없이 ‘저장·다운로드’를 누르면 최신 양식으로 저장됩니다. 원본과 저장 파일은 안전하게 관리하세요.</li>
           </ol>
           <p className="text-sm text-slate-600">기존 버전에서 입력한 API 키는 더 이상 사용하지 않으며 저장소에서 삭제를 시도합니다. 이미 노출되었을 수 있는 키는 발급처에서 폐기·재발급하세요.</p>

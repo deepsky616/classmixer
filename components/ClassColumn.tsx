@@ -4,6 +4,7 @@ import { Classroom, Student } from '../types';
 import { StudentCard } from './StudentCard';
 import { ClassStatsPanel } from './ClassStatsPanel';
 import { DUPLICATE_COLORS } from '../constants';
+import { comparePromotionOrder, compareStudentNames } from '../assignmentPolicy';
 
 interface Props {
   classroom: Classroom;
@@ -20,10 +21,11 @@ export const ClassColumn: React.FC<Props> = ({ classroom, students, highlightDup
     id: classroom.id,
   });
 
-  // Sort students by name (Korean "Ga-Na-Da" order - Ascending)
   const sortedStudents = useMemo(() => {
-    return [...students].sort((a, b) => privacyMode ? a.id.localeCompare(b.id) : a.name.localeCompare(b.name, 'ko'));
-  }, [students, privacyMode]);
+    // Masked cards must not reveal a student's remarks through their position.
+    if (privacyMode) return [...students].sort((a, b) => a.id.localeCompare(b.id));
+    return [...students].sort(classroom.id === 'unassigned' ? compareStudentNames : comparePromotionOrder);
+  }, [students, privacyMode, classroom.id]);
 
   // Calculate duplicates LOCALLY within this class
   // Rule: "Same Name" means identical given name (substring(1)), ignoring surname.

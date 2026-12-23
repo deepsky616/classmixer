@@ -63,6 +63,19 @@ describe('screen disclosure', () => {
     const stats = renderToStaticMarkup(<ClassStatsPanel students={[student]} privacyMode={false} />);
     expect(stats).toContain('가정환경');
   });
+  it('uses promotion order for visible roll numbers but keeps masked views in code order', () => {
+    const roster = [
+      { ...student, id: 'a', name: '가예시', additionalCategories: [StudentCategory.TransferOut] },
+      { ...student, id: 'b', name: '하예시', currentNumber: 24 },
+    ];
+    const column = (masked: boolean) => renderToStaticMarkup(
+      <ClassColumn classroom={classes[0]} students={roster} highlightDuplicates privacyMode={masked} />,
+    );
+    expect(column(false)).toMatch(/1\. 하예시.*2\. 가예시/s);
+    expect(column(true)).toMatch(/학생-a.*학생-b/s);
+    expect(buildResultCSV(roster, classes, 'internal')).toContain('"1","하예시"\r\n"4","가반","2","가예시"');
+    expect(buildResultCSV(roster, classes, 'code')).toMatch(/학생-a.*학생-b/s);
+  });
 });
 
 describe('export minimization and safety', () => {
