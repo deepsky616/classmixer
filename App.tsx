@@ -387,7 +387,7 @@ const App: React.FC = () => {
         <div className="bg-white rounded-2xl p-6 max-w-lg w-full space-y-4">
           <div className="flex justify-between items-center"><h2 id="save-title" className="text-xl font-bold">엑셀 저장·다운로드</h2>
             <button aria-label="저장·다운로드 닫기" onClick={() => { setShowSave(false); setSaveAcknowledged(false); }}><X /></button></div>
-          <p className="text-sm">미배정 학생을 포함해 {students.length}명의 편성결과와 작업 설정을 저장합니다. ‘편성결과’와 ‘진급반 조회’에서 진급반과 진급번호를 각각 별도 열에 표시합니다. 이전에 저장한 파일도 현재 배정을 유지한 채 최신 양식으로 저장됩니다.</p>
+          <p className="text-sm">미배정 학생을 포함해 {students.length}명의 편성결과와 작업 설정을 저장합니다. ‘편성결과’와 ‘진급반 조회’에는 이름 바로 옆에 성별이 표시됩니다. 진급반과 진급번호는 별도 열에서 확인할 수 있습니다. 이전에 저장한 파일도 현재 배정을 유지한 채 최신 양식으로 저장됩니다.</p>
           {!quota.satisfied && <p className="text-sm text-amber-900">현재 0순위 인원 조건을 충족하지 않아 검토 중인 초안으로 저장합니다. 최종 편성 전에 자동 분반과 인원 검증을 완료하세요.</p>}
           <p className="text-sm bg-amber-50 text-amber-900 p-3 rounded-lg">작업 파일은 암호화되지 않은 엑셀 파일이며 가림을 켜도 실명이 포함됩니다. 학교가 정한 안전한 위치에 보관하세요. 파일은 서버로 전송하지 않습니다.</p>
           <label className="flex gap-2 text-sm"><input type="checkbox" checked={saveAcknowledged} onChange={e => setSaveAcknowledged(e.target.checked)} />개인정보가 포함된 작업 파일을 안전하게 보관하겠습니다.</label>
